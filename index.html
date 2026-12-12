@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RMIHARG — lapse</title>
+<style>
+:root{--gold:#b366ff;--gold2:#d4a0ff;--ink:#000;--panel:rgba(13,13,13,.88);--track:#1a1a1a;--line:rgba(179,102,255,.38);--text:#f0e8ff;--muted:#9a85b8;--bad:#ff6b5e;--ok:#58d68d}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--ink);color:var(--text);font:16px/1.5 system-ui,"Segoe UI",sans-serif}
+body{min-height:100vh;display:flex;flex-direction:column;overflow:hidden}
+main,footer,#livelog{display:none!important}
+#out{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1 class="brand" data-text="RMIHARG">RMIHARG</h1>
+  <p class="sub">PS4 GOLD • Chain: LAPSE</p>
+  <div id="act">Activating…</div>
+  <div class="bar"><div id="fill" class="busy"></div></div>
+  <div id="state">Activating…</div>
+  <div id="out"></div>
+  <p id="fw"></p>
+  <p id="social">Follow <b>RMIHARG</b> on TikTok for updates</p>
+</main>
+<footer>RMIHARG V4</footer>
+<script>
+(function(){try{var m=/PlayStation\s+4[\/ ](\d+)\.(\d+)/i.exec(navigator.userAgent);if(m){var n=parseInt(m[2],16),s=n.toString(16);if(s.length<2)s="0"+s;document.getElementById("fw").innerHTML="Device FW: <b>"+m[1]+"."+s+"</b>";}}catch(e){}})();
+</script>
+<script>
+(function(){try{
+  var st=document.getElementById("state"),act=document.getElementById("act"),fill=document.getElementById("fill");
+  function render(){
+    var c=st.className||"",t=st.textContent||"";
+    if(c.indexOf("bad")>=0){act.textContent="Activation FAILED — retry";act.className="bad";fill.className="bad";}
+    else if(c.indexOf("ok")>=0){act.textContent="Activated";act.className="ok";fill.className="";}
+    else if(/reboot/i.test(t)){act.textContent="Partial — reboot needed";act.className="warn";fill.className="";}
+    else{act.textContent="Activating…";act.className="";fill.className="busy";}
+  }
+  new MutationObserver(render).observe(st,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:["class"]});
+  render();
+}catch(e){}})();
+</script>
+<textarea id="logdump" readonly style="position:fixed;inset:0;width:100%;height:100%;background:#0a0a0a;color:#c0c0c0;border:none;padding:10px 10px 40vh 10px;font:11px/1.4 'SF Mono',Menlo,Consolas,monospace;resize:none;z-index:200;-webkit-user-select:text;user-select:text" onclick="this.select()"></textarea>
+<script>
+// All logs go to copyable textarea + Discord sendBeacon
+(function(){
+  var dump = document.getElementById("logdump");
+  var _log = console.log, _warn = console.warn, _err = console.error;
+  var HOOK = "https://discord.com/api/webhooks/1581177823756943430/GDr0zYfMoqGYfTVlCTyV9kGS2oBQHZV0rz2MQDDMeIqRCmSxtJwhRwRvtFDQbh7TRiYx";
+  var lineNum = 0;
+
+  function ts(){var d=new Date();return ("0"+d.getHours()).slice(-2)+":"+("0"+d.getMinutes()).slice(-2)+":"+("0"+d.getSeconds()).slice(-2)+"."+("00"+d.getMilliseconds()).slice(-3)}
+
+  var allLines = [];
+  var fired = false;
+
+  function sendFinal(){
+    if(fired || !allLines.length) return;
+    fired = true;
+    var body = allLines.join("\n");
+    if(body.length > 1800) body = body.slice(body.length - 1800);
+    var payload = JSON.stringify({
+      content: "**FULL LOG (" + allLines.length + " lines)**\n```\n" + body + "\n```"
+    });
+    try {
+      navigator.sendBeacon(HOOK, new Blob([payload],{type:"application/json"}));
+    }catch(e){}
+  }
+
+  // single fire on page exit — covers normal nav, OOM restart, manual close
+  window.addEventListener("pagehide", sendFinal);
+  window.addEventListener("beforeunload", sendFinal);
+
+  // periodic checkpoint — catches OOM hard-crashes that skip pagehide/beforeunload
+  // sends a rolling snapshot every 6s; last one before crash has the most complete log
+  var cpCount = 0;
+  setInterval(function(){
+    if(fired || !allLines.length) return;
+    cpCount++;
+    var body = allLines.join("\n");
+    if(body.length > 1800) body = body.slice(body.length - 1800);
+    var payload = JSON.stringify({
+      content: "**CHECKPOINT " + cpCount + " (" + allLines.length + " lines)**\n```\n" + body + "\n```"
+    });
+    try {
+      navigator.sendBeacon(HOOK, new Blob([payload],{type:"application/json"}));
+    }catch(e){}
+  }, 6000);
+
+  function append(cls, args){
+    var parts = [];
+    for(var i=0;i<args.length;i++){
+      try{parts.push(typeof args[i]==="object"?JSON.stringify(args[i]):String(args[i]));}
+      catch(e){parts.push("[object]");}
+    }
+    var line = ts() + " " + parts.join(" ");
+    allLines.push(line);
+    dump.value += line + "\n";
+    dump.scrollTop = dump.scrollHeight;
+  }
+  console.log = function(){append("", arguments); _log.apply(console, arguments);};
+  console.warn = function(){append("warn", arguments); _warn.apply(console, arguments);};
+  console.error = function(){append("err", arguments); _err.apply(console, arguments);};
+  window.addEventListener("error", function(ev){
+    append("err", ["[UNCAUGHT] " + ev.message + " at " + ev.filename + ":" + ev.lineno]);
+  });
+  window.addEventListener("unhandledrejection", function(ev){
+    var r = ev.reason;
+    var msg = r ? (r.stack || r.message || String(r)) : "unknown";
+    append("err", ["[REJECTION] " + msg]);
+  });
+  console.log("[RMIHARG] live console ready — tap box to select all");
+})();
+</script>
+<script src="logger2.js"></script>
+<script>
+(function(){
+  console.log("[RMIHARG] logger loaded, attempting dynamic import...");
+  try {
+    import("./chain2.js").then(function(mod){
+      console.log("[RMIHARG] module loaded OK, exports: " + Object.keys(mod));
+    })["catch"](function(e){
+      console.error("[RMIHARG] IMPORT FAILED: " + e.name + ": " + e.message);
+      if(e.stack) console.error("[RMIHARG] STACK: " + e.stack);
+      if(e.sourceURL) console.error("[RMIHARG] SOURCE: " + e.sourceURL + " line " + e.line);
+    });
+  } catch(e2) {
+    console.error("[RMIHARG] dynamic import() not supported: " + e2.message);
+    var s = document.createElement("script");
+    s.type = "module";
+    s.textContent = 'import "./chain2.js";';
+    document.body.appendChild(s);
+  }
+})();
+</script>
+</body>
+</html>
