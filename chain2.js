@@ -342,7 +342,18 @@ function makeRpc(worker) {
         const g = function (rva) { return webkitBase.add32(rva); };
         const libkernelBase = p.read8(g(off.wk___imp___error)).sub32(off.k__error);
         mark("BASES", "webkit=" + webkitBase + " libkernel=" + libkernelBase);
+        mark("BASE-CHECK", "wk.hi=" + webkitBase.hi + " wk.lo=0x" + webkitBase.low.toString(16)
+            + " wk.align=" + ((webkitBase.low & 0x3fff) === 0)
+            + " lk.hi=" + libkernelBase.hi + " lk.lo=0x" + libkernelBase.low.toString(16)
+            + " lk.align=" + ((libkernelBase.low & 0x3fff) === 0));
         if (!plausibleBase(webkitBase) || !plausibleBase(libkernelBase)) {
+            mark("BASE-FAIL", "webkit_ok=" + plausibleBase(webkitBase)
+                + " libkernel_ok=" + plausibleBase(libkernelBase)
+                + " -- fnAddr=" + fnAddr + " execAddr=" + execAddr
+                + " nativeFn=" + nativeFn
+                + " wk_expm1_builtin=0x" + off.wk_expm1_builtin.toString(16)
+                + " imp_error=" + p.read8(g(off.wk___imp___error))
+                + " k__error=0x" + off.k__error.toString(16));
             state("a base looks wrong", "bad"); return;
         }
 
