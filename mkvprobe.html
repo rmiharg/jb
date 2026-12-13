@@ -45,6 +45,10 @@
 
   var HOLE = num("hole", 64);
   var SPRAY = num("spray", 20000);
+  // Controls first: structurally valid WebM with an exact CodecPrivate. If the
+  // console rejects these too, its media pipeline cannot parse WebM at all and
+  // every crafted variant below would fail no matter what it contains.
+  var BASELINES = ["baseline.webm", "baseline_vp8.webm"];
   var VARIANTS = [
     "exploit.webm",
     "mkv_exploit_40.webm",
@@ -56,7 +60,7 @@
   if (only) VARIANTS = [only];
 
   say("MKV-PROBE", "start spray=" + SPRAY + " hole=" + HOLE +
-    " variants=" + VARIANTS.length, "inf");
+    " controls=" + BASELINES.length + " variants=" + VARIANTS.length, "inf");
 
   // ---- heap shaping -------------------------------------------------------
   // Tagged ArrayBuffers of the same size class as the truncated allocation,
@@ -123,21 +127,38 @@
   }
 
   // ---- demuxer ------------------------------------------------------------
-  // One variant at a time. An error event is expected: the poisoned
-  // CodecPrivate is meant to break the parse *after* the overflow.
+  // One file at a time: the two controls, then the crafted variants. An error
+  // event on a crafted file is expected -- the poisoned CodecPrivate is meant
+  // to break the parse *after* the overflow. On a control it is news.
+  var queue = [];
+  for (var b = 0; b < BASELINES.length; b++) {
+    queue.push({ name: BASELINES[b], control: true });
+  }
+  for (var v = 0; v < VARIANTS.length; v++) {
+    queue.push({ name: VARIANTS[v], control: false });
+  }
   var index = 0;
+  var controlPlays = 0;
+  var controlRejects = 0;
 
   function next() {
-    if (index >= VARIANTS.length) {
+    if (index >= queue.length) {
+      var verdict;
+      if (controlPlays > 0 && everExpanded > 0) verdict = "length-expanded";
+      else if (controlPlays > 0 && everCorrupt > 0) verdict = "data-corruption";
+      else if (controlPlays > 0) verdict = "media-ok-no-corruption";
+      else if (controlRejects > 0) verdict = "media-rejects-webm";
+      else verdict = "no-events";
       say("MKV-SUMMARY",
-        "corrupt=" + everCorrupt + "-expanded=" + everExpanded +
-        "-verdict=" + (everExpanded ? "length-expanded" :
-          everCorrupt ? "data-corruption" : "no-corruption"),
-        everCorrupt + everExpanded ? "ok" : "err");
+        "controls=" + controlPlays + "rejected=" + controlRejects +
+        "-corrupt=" + everCorrupt + "-expanded=" + everExpanded +
+        "-verdict=" + verdict,
+        everCorrupt + everExpanded ? "ok" : (controlPlays ? "inf" : "err"));
       return;
     }
-    var variant = VARIANTS[index++];
-    say("MKV-LOAD", variant, "inf");
+    var item = queue[index++];
+    var variant = item.name;
+    say(item.control ? "MKV-CONTROL" : "MKV-LOAD", variant, "inf");
     var video = document.createElement("video");
     video.muted = true;
     video.preload = "auto";
@@ -146,7 +167,13 @@
     function finish(why) {
       if (done) return;
       done = true;
-      say("MKV-EVENT", variant + "-" + why, "inf");
+      say(item.control ? "MKV-CONTROL-EVENT" : "MKV-EVENT", variant + "-" + why, "inf");
+      var parsed = why.indexOf("error") !== 0 && why !== "timeout" && why !== "src-threw";
+      if (item.control) {
+        if (parsed) controlPlays++; else controlRejects++;
+        say("MKV-BASELINE", variant + "-" + why + "-accepted=" + parsed,
+          parsed ? "ok" : "err");
+      }
       try { video.removeAttribute("src"); video.load(); video.remove(); } catch (e) {}
       scan(variant);
       setTimeout(next, 400);
