@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>jit</title>
+<style>
+  html,body{margin:0;background:#000;color:#c0ffc0;font:13px/1.45 monospace;padding:8px}
+  #big{font:16px/1.4 monospace;font-weight:700;white-space:pre-wrap}
+  #log{color:#9a85b8;font-size:11px;white-space:pre-wrap;margin-top:8px}
+</style>
+</head>
+<body>
+<div id="big">jit test starting…</div>
+<div id="log"></div>
+<script>
+// If the optimizing JIT (DFG/FTL) is off, a warmed function never gets faster,
+// and every JIT-dependent exploit is unreachable no matter which bug it uses.
+// Two loops, eight rounds each: a ratio well above 1 between round 1 and round 8
+// means the optimiser engaged.
+(function () {
+  "use strict";
+  var big = document.getElementById("big");
+  var logEl = document.getElementById("log");
+  var TOPIC = "rmiharg-949beb0e10cc4fa0b3";
+  var seq = 0;
+  function send(line) {
+    seq++;
+    var t = "JIT " + seq + " " + line;
+    try { var img = new Image(); img.src = "https://ntfy.envs.net/" + TOPIC + "/publish?message=" + encodeURIComponent(t); } catch (e) {}
+    try { console.log("[JIT] " + t); } catch (e) {}
+    logEl.textContent += t + "\n";
+  }
+  function show(t) { big.textContent = t; }
+
+  // int loop: the classic thing DFG turns into a couple of registers
+  function workInt(n) {
+    var s = 0;
+    for (var i = 0; i < n; i++) s = (s + i * 3) | 0;
+    return s;
+  }
+  // float loop with an array: exercises the DFG's typed array fast path
+  var farr = new Float64Array(64);
+  for (var f = 0; f < 64; f++) farr[f] = f * 1.5;
+  function workFloat(n) {
+    var s = 0;
+    for (var i = 0; i < n; i++) s += farr[i & 63];
+    return s;
+  }
+
+  var N = 2000000;
+  function timeIt(fn) {
+    var t0 = Date.now();
+    var r = fn(N);
+    return { ms: Date.now() - t0, r: r };
+  }
+
+  send("START ua=" + navigator.userAgent.slice(0, 70) + " n=" + N);
+  show("jit test: warming…");
+
+  var intMs = [], fltMs = [];
+  for (var r8 = 1; r8 <= 8; r8++) {
+    var a = timeIt(workInt);
+    var b = timeIt(workFloat);
+    intMs.push(a.ms);
+    fltMs.push(b.ms);
+  }
+
+  var iRatio = intMs[0] / Math.max(1, intMs[intMs.length - 1]);
+  var fRatio = fltMs[0] / Math.max(1, fltMs[fltMs.length - 1]);
+
+  send("INT   ms=[" + intMs.join(",") + "] ratio=" + iRatio.toFixed(2));
+  send("FLOAT ms=[" + fltMs.join(",") + "] ratio=" + fRatio.toFixed(2));
+
+  var jit = (iRatio >= 1.8 || fRatio >= 1.8);
+  send("VERDICT optimizer=" + (jit ? "active" : "inactive") +
+    " intRatio=" + iRatio.toFixed(2) + " floatRatio=" + fRatio.toFixed(2) +
+    " bestIntMs=" + Math.min.apply(null, intMs));
+
+  show("jit: " + (jit ? "OPTIMIZER ACTIVE" : "OPTIMIZER INACTIVE") +
+    "\nint " + intMs.join(" ") + "\nfloat " + fltMs.join(" "));
+  send("DONE");
+})();
+</script>
+</body>
+</html>
