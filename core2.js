@@ -234,7 +234,7 @@ const IDENT_OFFSET = 0x20;
 const LEAK_SLOT_INDEX = 2;
 const LEAK_SLOT_OFFSET = 0x10 + 8 * LEAK_SLOT_INDEX;
 
-const REVISION = "slopkit-core-12";
+const REVISION = "slopkit-core-13";
 const attemptKey = `${REVISION}:attempts`;
 
 const burstKey = `${REVISION}:burst`;
@@ -1202,6 +1202,84 @@ function clearPredecessor() {
   predecessorWords = null;
 }
 
+// run53: describe history.state before drawing conclusions about the slot.
+// Every read here is guarded and every probe is a plain property access, so a
+// scribbled state reports itself instead of throwing out of the composition.
+function describeState(state, candidate) {
+  let isArray = "?";
+  let len = "?";
+  try { isArray = Array.isArray(state); len = state.length; } catch (error) {
+    emit("SSV-STATE-FAIL", String(error?.name).slice(0, 24));
+    return;
+  }
+
+  let filler = "?";
+  let fillerIsArray = "?";
+  let fillerLen = "?";
+  let control = "?";
+  try {
+    const f = state[0];
+    fillerIsArray = Array.isArray(f);
+    filler = typeof f;
+    fillerLen = f && typeof f.length === "number" ? f.length : "?";
+  } catch (_) {}
+  try { control = state[CONTROL_INDEX] === CONTROL_INT; } catch (_) {}
+
+  emit(
+    "SSV-STATE",
+    `isarr=${isArray}-len=${len}-r0=${filler}` +
+      `-r0arr=${fillerIsArray}-r0len=${fillerLen}` +
+      `-ctrl=${control}`,
+  );
+
+  // Is the candidate one of the graph's own values? A hit gives its index,
+  // which says whether the deserializer substituted a filler element (index
+  // inside filler) or reused a root slot.
+  let rootHit = -1;
+  let fillerHit = -1;
+  try {
+    const n = Math.min(typeof len === "number" ? len : 0, CONTROL_INDEX + 1);
+    for (let i = 0; i < n; ++i) {
+      if (i !== DUPLICATE_INDEX && state[i] === candidate) { rootHit = i; break; }
+    }
+  } catch (_) {}
+  try {
+    const f = state[0];
+    if (Array.isArray(f)) {
+      const n = Math.min(f.length, 0x20000);
+      for (let i = 0; i < n; ++i) {
+        if (f[i] === candidate) { fillerHit = i; break; }
+      }
+    }
+  } catch (_) {}
+
+  emit(
+    "SSV-STATE-FIND",
+    `root=${rootHit}-filler=${fillerHit}` +
+      `-r0_65533=${SHORT(state[0] && state[0][0xfffd])}` +
+      `-r1=${SHORT(state[1])}-r2=${SHORT(state[DUPLICATE_INDEX])}`,
+  );
+
+  // Does the array claim more slots than the vector can hold? If reads past
+  // the real capacity still return values instead of undefined, the length is
+  // not the only corrupted field and the array is an out-of-bounds window.
+  emit(
+    "SSV-STATE-OOB",
+    `at_fffe=${SHORT(state[0xfffe])}-at_ffff=${SHORT(state[0xffff])}` +
+      `-at_10000=${SHORT(state[0x10000])}-at_10001=${SHORT(state[0x10001])}` +
+      `-at_20000=${SHORT(state[0x20000])}`,
+  );
+}
+
+function SHORT(value) {
+  if (value === null) return "null";
+  const t = typeof value;
+  if (t === "number") return "n:" + (Number.isFinite(value) ? Math.trunc(value) : t);
+  if (t === "object") return value === undefined ? "undef" : "obj";
+  if (t === "string") return "s" + value.length;
+  return t;
+}
+
 function loadHistoryCritical() {
   let result = null;
   let candidate = null;
@@ -1247,6 +1325,18 @@ function loadHistoryCritical() {
 
     candidate = result[DUPLICATE_INDEX];
     candidateEverReturned = true;
+
+    // run53: the state itself has to be described before anything is concluded
+    // about the slot. Three facts decide where the corruption lives:
+    //   - is the outer array still an array, and what is its length
+    //   - is the filler array still at [0], and is the control int still at
+    //     [CONTROL_INDEX]
+    //   - can the candidate be found among the graph's own slots (and where)
+    // If the graph is coherent except for the length word, the confusion is
+    // in the array header. If the candidate is a filler element, the index
+    // arithmetic substituted it. If neither, the state is scribbled.
+    describeState(result, candidate);
+
     result[DUPLICATE_INDEX] = undefined;
     result = null;
 
