@@ -234,7 +234,7 @@ const IDENT_OFFSET = 0x20;
 const LEAK_SLOT_INDEX = 2;
 const LEAK_SLOT_OFFSET = 0x10 + 8 * LEAK_SLOT_INDEX;
 
-const REVISION = "slopkit-core-10";
+const REVISION = "slopkit-core-11";
 const attemptKey = `${REVISION}:attempts`;
 
 const burstKey = `${REVISION}:burst`;
@@ -536,7 +536,9 @@ function findUint8Structure(candidate) {
     // own -- a candidate that is not the faked cell cannot be steered at all.
     // Sampling the class and own-property count over the range separates
     // "structure IDs live in a different range" from "the rewrite is dead".
-    if (sampleCount < 12 && (sid === low || (sid & 0x1ff) === 0)) {
+    // The sample lines are split into short emits: the on-console rows are
+    // photographed, and long rows lose their tail to OCR.
+    if (sampleCount < 8 && (sid === low || (sid & 0x3ff) === 0)) {
       let tag = "?";
       let names = -1;
       try {
@@ -563,8 +565,7 @@ function findUint8Structure(candidate) {
       emit(
         "U8-STRUCTURE-FOUND",
         `sid=0x${sid.toString(16)}-scanned=${sid - low}` +
-          `-from=${String(firstTag).slice(0, 20)}` +
-          `-nonobj=${nonObjectProtos}-samples=${samples}`,
+          `-nonobj=${nonObjectProtos}`,
       );
       return sid;
     }
@@ -573,8 +574,15 @@ function findUint8Structure(candidate) {
     "U8-STRUCTURE-MISS",
     `range=0x${low.toString(16)}..0x${high.toString(16)}` +
       `-first=${String(firstTag).slice(0, 20)}` +
-      `-nonobj=${nonObjectProtos}-samples=${samples}`,
+      `-nonobj=${nonObjectProtos}`,
   );
+  if (samples !== "") {
+    const pieces = samples.split(";");
+    for (let c = 0; c < pieces.length; c += 4) {
+      const chunk = pieces.slice(c, c + 4).filter((s) => s !== "").join(";");
+      if (chunk !== "") emit("U8-SCAN-SAMPLES", chunk + ";");
+    }
+  }
   return 0;
 }
 
@@ -1208,16 +1216,13 @@ function loadHistoryCritical() {
 
     if (uint8StructureID === 0) {
       const found = findUint8Structure(candidate);
-      if (found === 0) {
-        candidate = null;
-        clearPredecessor();
-        retrySafe = true;
-        compositionState = 3;
-        return;
-      }
-      uint8StructureID = found;
+      // run51: a miss must NOT return early -- falling through to the header
+      // read is what names the candidate (ZERO-HEADER-DIAG/-ID). If the scan
+      // simply could not steer the object, the diag lines are the evidence.
+      if (found !== 0) uint8StructureID = found;
     }
-    fakeHost.q0 = headerNumber(uint8StructureID, 0, 0x28, 0x06, 0x01);
+    const headerSID = uint8StructureID === 0 ? 0x4250 : uint8StructureID;
+    fakeHost.q0 = headerNumber(headerSID, 0, 0x28, 0x06, 0x01);
 
     readBytes(rwHeader, candidate, CELL_BYTES);
     rwHeaderCaptured = true;
@@ -1275,14 +1280,18 @@ function loadHistoryCritical() {
             `-eq-target=${candidate === targetHolder}` +
             `-v0=${typeof candidate[0]}` +
             `-bpe=${candidate.BYTES_PER_ELEMENT}` +
-            `-tag=${({}).toString.call(candidate)}` +
-            `-id=${candidateIdentityLine(candidate)}` +
+            `-tag=${({}).toString.call(candidate)}`,
+        );
+        emit(
+          "ZERO-HEADER-ID",
+          `id=${candidateIdentityLine(candidate)}` +
             `-slot=${candidateSlotLine(candidate)}` +
             `-shape=${candidateShapeLine(candidate)}` +
             `-host=${fakeHost === null ? "null" : "ok"}` +
             `-host-q2=${fakeHost !== null && fakeHost.q2 === rwView}` +
             `-host-q3=${fakeHost !== null && fakeHost.q3 === lengthWord}`,
         );
+        emit("ZERO-HEADER-HEX", `hex=${dumpHex(rwHeader, CELL_BYTES)}`);
       } catch (diagError) {
         emit("ZERO-HEADER-DIAG-FAIL", `${diagError?.name}`);
       }
@@ -1794,8 +1803,7 @@ function reportComposition() {
         `-native-executable=${nativeExecutableHeaderOK}` +
         `-repeat=${pointersRepeated}-retry-safe=${retrySafe}` +
         `-identity=${identityResult}` +
-        `-len=${compositionLength}` +
-        `-hex=${dumpHex(rwHeader, CELL_BYTES)}`,
+        `-len=${compositionLength}`,
     );
     if (compositionLength !== EXPECTED_LENGTH && !serializeProbed) {
       probeSerializationOnce();
