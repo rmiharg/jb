@@ -119,7 +119,7 @@ main,footer,#livelog{display:none!important}
 (function(){
   console.log("[RMIHARG] logger loaded, attempting dynamic import...");
   try {
-    import("./chain2.js?v=1404c").then(function(mod){
+    import("./chain2.js?v=1404d").then(function(mod){
       console.log("[RMIHARG] module loaded OK, exports: " + Object.keys(mod));
     })["catch"](function(e){
       console.error("[RMIHARG] IMPORT FAILED: " + e.name + ": " + e.message);
@@ -130,7 +130,7 @@ main,footer,#livelog{display:none!important}
     console.error("[RMIHARG] dynamic import() not supported: " + e2.message);
     var s = document.createElement("script");
     s.type = "module";
-    s.textContent = 'import "./chain2.js?v=1404c";';
+    s.textContent = 'import "./chain2.js?v=1404d";';
     document.body.appendChild(s);
   }
 })();

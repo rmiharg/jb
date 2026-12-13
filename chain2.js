@@ -1,7 +1,7 @@
 import { establishPrimitive } from "./core2.js";
 import { installWindowP } from "./mem2.js";
 import { int64 } from "./int642.js";
-import { offsetsFor } from "./offsets2.js?v=1404c";
+import { offsetsFor } from "./offsets2.js?v=1404d";
 
 console.log("[RMIHARG] chain_lapse.js top-level executing...");
 const outEl = document.getElementById("out");
@@ -42,7 +42,11 @@ function terse(s) {
 function mark(tag, detail) {
     try {
         detail = terse(detail);
-        lines.push(tag + (detail == null || detail === "" ? "" : "  " + detail));
+        var line = tag + (detail == null || detail === "" ? "" : "  " + detail);
+        lines.push(line);
+        // The on-screen box and the Discord crash reporter both mirror the
+        // console, so every mark has to go there once or the run is invisible.
+        console.log("[RMIHARG] " + line);
         var esc = function (t) {
             return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;")
                             .replace(/>/g, "&gt;");
