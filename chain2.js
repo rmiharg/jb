@@ -1,7 +1,7 @@
-import { establishPrimitive } from "./core2.js?v=1404o";
-import { installWindowP } from "./mem2.js?v=1404o";
-import { int64 } from "./int642.js?v=1404o";
-import { offsetsFor } from "./offsets2.js?v=1404o";
+import { establishPrimitive } from "./core2.js?v=1404p";
+import { installWindowP } from "./mem2.js?v=1404p";
+import { int64 } from "./int642.js?v=1404p";
+import { offsetsFor } from "./offsets2.js?v=1404p";
 
 console.log("[RMIHARG] chain_lapse.js top-level executing...");
 const outEl = document.getElementById("out");
@@ -287,8 +287,14 @@ function makeRpc(worker) {
         // SSV placement is probabilistic; the hardware run usually lands on
         // attempt 2 or 3. One extra attempt costs only a retry, not a reboot,
         // because nothing is freed twice until the Lapse race commits.
+        //
+        // run52: ten, not four. Measured runs show the confused clone arrives
+        // in roughly one draw in five, and a page that stops at four misses it
+        // more often than not (two consecutive runs: 1/4 and 0/4). Each attempt
+        // releases its own allocations before the next one starts, so a longer
+        // ladder costs time, not memory.
         const MAX_SSV_ATTEMPTS = params.has("attempts")
-            ? Math.max(1, parseInt(params.get("attempts"), 10) || 4) : 4;
+            ? Math.max(1, parseInt(params.get("attempts"), 10) || 10) : 10;
 
         const STOP_PRECOMMIT = params.get("stop") === "precommit";
 

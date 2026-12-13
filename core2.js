@@ -234,7 +234,7 @@ const IDENT_OFFSET = 0x20;
 const LEAK_SLOT_INDEX = 2;
 const LEAK_SLOT_OFFSET = 0x10 + 8 * LEAK_SLOT_INDEX;
 
-const REVISION = "slopkit-core-11";
+const REVISION = "slopkit-core-12";
 const attemptKey = `${REVISION}:attempts`;
 
 const burstKey = `${REVISION}:burst`;
@@ -323,6 +323,12 @@ let candidateEverReturned = false;
 let candidateMutationStarted = false;
 let zeroHeaderMiss = false;
 let identityResult = 0;
+
+// run52: every attempt is a lottery draw. The give-up line should say how the
+// draws actually fell -- clean clones, placement throws, or a slot that really
+// did come back confused -- instead of leaving "attempt ceiling" as the whole
+// story. charsMin/Max record the addrof string regime seen across the page.
+const tally = { clean: 0, threw: 0, confused: 0, charsMin: 0, charsMax: 0 };
 
 let compositionState = 0;
 let compositionLength = 0;
@@ -655,6 +661,30 @@ function candidateShapeLine(candidate) {
   }
 }
 
+// run52: "is this an ordinary object from the deserializer, or our cell?"
+// answers itself in two words -- a plain object has Object.prototype and an
+// empty key set, while a faked typed-array cell has neither.
+function candidateKindLine(candidate) {
+  let proto = "?";
+  try {
+    const p = Object.getPrototypeOf(candidate);
+    if (p === Object.prototype) proto = "Object.prototype";
+    else if (p === null) proto = "null";
+    else if (p === Uint8Array.prototype) proto = "Uint8Array.prototype";
+    else if (p === Array.prototype) proto = "Array.prototype";
+    else proto = "other";
+  } catch (error) {
+    proto = "!" + (error && error.name ? error.name : "?");
+  }
+  let keys = -1;
+  try {
+    keys = Object.keys(candidate).length;
+  } catch (error) {
+    keys = "!";
+  }
+  return `proto=${proto}-keys=${keys}`;
+}
+
 function checkCarrierIdentity(candidate) {
   if (
     !plausibleAddress(rwOriginalVector) ||
@@ -682,6 +712,12 @@ function ceilingReached() {
 
 function giveUp(reason) {
   stopped = true;
+  emit(
+    "SSV-TALLY",
+    `clean=${tally.clean}-threw=${tally.threw}` +
+      `-confused=${tally.confused}` +
+      `-chars=${tally.charsMin}..${tally.charsMax}`,
+  );
   emit("CORE-GIVE-UP", `reason=${reason}-attempts=${attemptNumber}`);
   const reject = settleReject;
   settleResolve = null;
@@ -1291,6 +1327,7 @@ function loadHistoryCritical() {
             `-host-q2=${fakeHost !== null && fakeHost.q2 === rwView}` +
             `-host-q3=${fakeHost !== null && fakeHost.q3 === lengthWord}`,
         );
+        emit("ZERO-HEADER-KIND", candidateKindLine(candidate));
         emit("ZERO-HEADER-HEX", `hex=${dumpHex(rwHeader, CELL_BYTES)}`);
       } catch (diagError) {
         emit("ZERO-HEADER-DIAG-FAIL", `${diagError?.name}`);
@@ -1692,6 +1729,10 @@ function beginComposition() {
   const fakeChars = copiedLength >= 8 ? copiedLength - 8 : 0;
   const sourceCovered = fakeChars * 2 <= CARRIER_BYTES;
 
+  if (tally.charsMin === 0 || copiedLength < tally.charsMin)
+    tally.charsMin = copiedLength;
+  if (copiedLength > tally.charsMax) tally.charsMax = copiedLength;
+
   const requiredSourceBytes = fakeChars * 2;
   const minimumSlots =
     Math.ceil(requiredSourceBytes / 8);
@@ -1772,6 +1813,7 @@ function beginComposition() {
 
 function reportComposition() {
   if (compositionState < 0) {
+    tally.threw++;
     emit(
       retrySafe ? "SSV-PLACEMENT-MISS" : "LOAD-THREW",
       `${compositionError?.name}:` +
@@ -1783,6 +1825,7 @@ function reportComposition() {
   }
 
   if (compositionState === 2) {
+    tally.clean++;
     emit("NORMAL-CLONE-MISS", "known-reference-returned=true");
     if (compositionLength !== EXPECTED_LENGTH) probeSerializationOnce();
     scheduleSafeRetry("normal-clone-miss");
@@ -1790,6 +1833,7 @@ function reportComposition() {
   }
 
   if (compositionState === 3) {
+    if (candidateEverReturned) tally.confused++;
     emit(
       identityResult === -1
         ? "CARRIER-IDENTITY-FAIL"
