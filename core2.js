@@ -234,7 +234,7 @@ const IDENT_OFFSET = 0x20;
 const LEAK_SLOT_INDEX = 2;
 const LEAK_SLOT_OFFSET = 0x10 + 8 * LEAK_SLOT_INDEX;
 
-const REVISION = "slopkit-core-5";
+const REVISION = "slopkit-core-6";
 const attemptKey = `${REVISION}:attempts`;
 
 const burstKey = `${REVISION}:burst`;
@@ -1078,6 +1078,28 @@ function loadHistoryCritical() {
 
     if (!rwHeaderOK) {
       zeroHeaderMiss = allZero(rwHeader, 0, CELL_BYTES);
+      // run49: "every index lies out of bounds" (zeros) has two very
+      // different causes and they need opposite fixes: either the clone
+      // handed back a fake typed array whose vector/length read 0, or it
+      // handed back an ordinary object with no indexed properties at all.
+      try {
+        emit(
+          "ZERO-HEADER-DIAG",
+          `cand=${typeof candidate}` +
+            `-len=${candidate.length}` +
+            `-bl=${candidate.byteLength}` +
+            `-isarr=${Array.isArray(candidate)}` +
+            `-eq-host=${candidate === fakeHost}` +
+            `-eq-view=${candidate === rwView}` +
+            `-eq-target=${candidate === targetHolder}` +
+            `-v0=${typeof candidate[0]}` +
+            `-host=${fakeHost === null ? "null" : "ok"}` +
+            `-host-q2=${fakeHost !== null && fakeHost.q2 === rwView}` +
+            `-host-q3=${fakeHost !== null && fakeHost.q3 === lengthWord}`,
+        );
+      } catch (diagError) {
+        emit("ZERO-HEADER-DIAG-FAIL", `${diagError?.name}`);
+      }
       retrySafe =
         zeroHeaderMiss && !rwVectorTouched && !candidateMutationStarted;
       candidate = null;
