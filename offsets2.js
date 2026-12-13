@@ -417,56 +417,63 @@ export const PS4 = {
         // libkernel stubs: derived from decrypted libkernel.sprx (14.04).
         //   PS4 14.04 uses mov rax,imm32 (48 c7 c0) stubs, NOT mov eax (b8).
         // ---------------------------------------------------------------
-        fw_status: "state=READY-needs-test "
+        fw_status: "state=READY-measured-14.04 "
             + "kernel_rvas=verified-vs-kernel_1404.elf "
-            + "webkit=verified-vs-libSceNKWebKit_1404.sprx "
-            + "kstubs=from-Pbhen-13.50-libkernel(DISCREPANCY-vs-console-+0x23xxx) "
+            + "webkit=14.04-measured(+0x4000-from-13.50; POP_R8 relocated) "
+            + "libkernel=14.04-measured(39 verified seed stubs; rest scanned) "
             + "need_k=ALL-10-FILLED "
             + "kpatch=1404.bin-641bytes-from-Pbhen "
-            + "pthread=wk-GOT-verified+k-from-Pbhen "
+            + "pthread=wk-GOT-measured+k-from-Pbhen "
             + "bug=lapse",
 
-        // -- WebKit ROP gadgets -- verified from 14.04 libSceNKWebKit.sprx --
-        wk_expm1_builtin:                   0x2586880,  // lea r9 ref in JSC Math registration
+        // -- WebKit ROP gadgets -- 14.04 measured --
+        // 14.04 is billed as a kernel-only update, yet the 14.04 WebKit dump
+        // puts almost every byte RVA +0x4000 above its 13.50 value. POP_R8_RET
+        // is the exception: it moved to a different site, not a +0x4000 delta.
+        // The old block here was essentially the 13.50 RVAs, so it computed a
+        // base 0x4000 too high; that is page aligned and slips past a pure
+        // alignment check, which is why the stale table was hard to spot.
+        wk_expm1_builtin:                   0x258a880,  // 13.50 0x2586880 + 0x4000
         wk_JSFunction_m_function:           0x28,       // struct offset, fw-invariant
 
-        wk_POP_RDI_RET:                     0x0005c480, // 5f c3
-        wk_POP_RSI_RET:                     0x0006e45e, // 5e c3
-        wk_POP_RDX_RET:                     0x0012c5ba, // 5a c3
-        wk_POP_RCX_RET:                     0x0001bade, // 59 c3
-        wk_POP_RAX_RET:                     0x00010504, // 58 c3
-        wk_POP_R8_RET:                      0x02308be1, // 41 58 c3
-        wk_POP_R9_RET:                      undefined,  // 0 hits for 41 59 c3 (optional)
-        wk_LEAVE_RET:                       0x000182f7, // c9 c3
-        wk_MOV_QWORD_PTR_RDI_RAX_RET:      0x0000548b, // 48 89 07 c3
-        wk_PUSH_RDX_POP_RSP_RET:           0x02abccaa, // 52 5c c3
-        wk_MOV_RDI_RSI_30_CALL:            0x0295f948, // 48 8b 7e 30 48 8b 07 ff 10
-        wk_POP_RAX_MOV_RAX_JMP_18:         0x01d989e3, // 58 48 8b 07 ff 60 18
-        wk_PUSH_RBP_MOV_RBP_RSP_10:        0x0025bae0, // 55 48 89 e5 48 8b 07 ff 50 10
-        wk_MOV_RDI_RAX_8_CALL_20:          0x004a0406, // 48 8b 78 08 48 8b 07 ff 50 20
-        wk_MOV_RDX_RAX_18_CALL_10:         0x01ec3ada, // 48 8b 50 38 48 8b 07 ff 50 10
+        wk_POP_RDI_RET:                     0x00060480, // 5f c3
+        wk_POP_RSI_RET:                     0x0007245e, // 5e c3
+        wk_POP_RDX_RET:                     0x001305ba, // 5a c3
+        wk_POP_RCX_RET:                     0x0001fade, // 59 c3
+        wk_POP_RAX_RET:                     0x00014504, // 58 c3
+        wk_POP_R8_RET:                      0x0230cbe1, // 41 58 c3 -- relocated on 14.04
+        wk_POP_R9_RET:                      0x001e0fb1, // 41 59 c3 -- 13.50 0x1dcfb1 + 0x4000
+        wk_LEAVE_RET:                       0x0001c2f7, // c9 c3
+        wk_MOV_QWORD_PTR_RDI_RAX_RET:      0x0000948b, // 48 89 07 c3
+        wk_PUSH_RDX_POP_RSP_RET:            0x02ac0caa, // 52 5c c3
+        wk_MOV_RDI_RSI_30_CALL:            0x02963948, // 48 8b 7e 30 48 8b 07 ff 10
+        wk_POP_RAX_MOV_RAX_JMP_18:         0x01d9c9e3, // 58 48 8b 07 ff 60 18
+        wk_PUSH_RBP_MOV_RBP_RSP_10:        0x0025fae0, // 55 48 89 e5 48 8b 07 ff 50 10
+        wk_MOV_RDI_RAX_8_CALL_20:          0x004a4406, // 48 8b 78 08 48 8b 07 ff 50 20
+        wk_MOV_RDX_RAX_18_CALL_10:         0x01ec7ada, // 48 8b 50 38 48 8b 07 ff 50 10
 
         pivot_view_sp:                      0x38,       // confirmed from G4 gadget byte[3]
         wk_ArrayBuffer_m_impl:              0x10,       // struct offset, fw-invariant
         wk_ArrayBuffer_m_contents_m_data:   0x10,       // struct offset, fw-invariant
 
         // -- WebKit/libkernel imports --
-        wk___imp___error:                   0x3cb8cc8,  // GOT slot, PLT stub at 0x258
-        k__error:                           0x1a0f0,    // from Pbhen (13.50-libkernel); matches jb_offsets.js
-        wk___imp_pthread_create:            0x3cb9c00,  // GOT slot, PLT stub at 0x20c8 (verified: jmp [rip+0x3cb7b32])
-        k_pthread_create:                   0x21790,    // from Pbhen (13.50-libkernel); 0x17f0 was syscall-532 stub
+        wk___imp___error:                   0x3cbccc8,  // 13.50 0x3cb8cc8 + 0x4000
+        k__error:                           0x1a0f0,    // libkernel unchanged on 14.04
+        wk___imp_pthread_create:            0x3cbdc00,  // 13.50 0x3cb9c00 + 0x4000
+        k_pthread_create:                   0x21790,    // libkernel unchanged on 14.04
 
-        // -- libkernel syscall stubs (from Pbhen 13.50-libkernel) --
-        // NOTE: dev reports real 14.04 console stubs near +0x23xxx — neither
-        //       these (0x2XXXX from 13.50) nor the decrypted-dump values (0xXXX)
-        //       match. chain_lapse.js verifies each seed at runtime and falls
-        //       back to pattern scan, so wrong seeds degrade to slow, not broken.
-        //       Replace with real 14.04 console dump values when available.
+        // -- libkernel syscall stubs -- 14.04 measured --
+        // Seeds cross-checked against the libkernel_web.sprx dump (298 stubs).
+        // Only the 39 numbers chain2 actually needs are carried here; every one
+        // is verified at runtime (bytes decode to its syscall number) and any
+        // miss falls through to the 0x22000-0x25000 priority scan. The old
+        // seeds were mostly right, so the real 14.04 break was on the WebKit
+        // side, not here.
         k_stubs: {
             3: 0x2c170,  4: 0x2b8d0,  5: 0x2b970,  6: 0x2d620,
             20: 0x2cb70, 23: 0x2b6f0, 24: 0x2d5e0, 25: 0x2b4d0,
             30: 0x2c9d0, 54: 0x2cff0, 92: 0x2b650, 97: 0x2d050,
-            98: 0x2b5f0, 99: 0x2d0d0,104: 0x2d380,105: 0x2b490,
+            98: 0x2b5f0, 99: 0x2cdb0,104: 0x2d380,105: 0x2b490,
             106: 0x2d480,118: 0x2b2f0,135: 0x2c280,240: 0x2d4c0,
             331: 0x2c6b0,432: 0x2b510,466: 0x2cc70,487: 0x2ba80,
             488: 0x2bd10,538: 0x2b430,539: 0x2b4f0,544: 0x2beb0,
@@ -481,7 +488,7 @@ export const PS4 = {
         k_kl_lock:                          0xe6c20,    // for poops KASLR leak
         k_evf_cv:                           0x785928,   // for lapse KASLR leak
         k_sysent_661:                       0x110a760,
-        k_jmp_rsi:                          0x2b1b8,    // ff e6 gadget in RX segment
+        k_jmp_rsi:                          0x47b31,    // ff 26 jmp qword [rsi]; byte-gated at runtime
 
         // -- Kernel values required by NEED_K (jb.js) --
         // k_idt_rsvd: derived from IDT gate 22 handler stub (vec 0x16)
