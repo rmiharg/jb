@@ -1,9 +1,9 @@
-import { int64 } from "./int642.js?v=1404q";
+import { int64 } from "./int642.js?v=1404r";
 
 import {
     releaseFakeCell, fakeCellReleased,
     carrierHeaderCopy, carrierHomeVector
-} from "./core2.js?v=1404q";
+} from "./core2.js?v=1404r";
 
 let carrier = null;
 
