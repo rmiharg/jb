@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RMIHARG</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#d4a0ff;
+    font:16px/1.5 system-ui,sans-serif;display:flex;align-items:center;
+    justify-content:center;text-align:center;padding:24px}
+  a{color:#b366ff}
+</style>
+</head>
+<body>
+<div>
+  <p><b>RMIHARG</b> — starting…</p>
+  <p id="why" style="color:#9a85b8;font-size:13px"></p>
+  <p><a id="go" href="./?v=1405b&amp;x=1">tap here if it does not start</a></p>
+</div>
+<script>
+// Short entry for the console: rmiharg.github.io/jb/d
+// The real URL carries the groom preset (?x=1 -> n=512, predecessor 0x80000),
+// which is far too long to type with a controller.
+(function () {
+  var target = "./?v=1405b&x=1";
+  var el = document.getElementById("why");
+  try {
+    el.textContent = "→ " + new URL(target, location.href).href;
+  } catch (e) {}
+  try {
+    location.replace(target);
+  } catch (e) {
+    document.getElementById("go").href = target;
+  }
+})();
+</script>
+</body>
+</html>
