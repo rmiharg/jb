@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PING</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#c0ffc0;
+    font:20px/1.5 system-ui,sans-serif;display:flex;align-items:center;
+    justify-content:center;text-align:center;padding:20px}
+  #s{font-weight:800}
+  .ok{color:#58d68d}.bad{color:#ff6b5e}.inf{color:#9a85b8;font-size:14px}
+</style>
+</head>
+<body>
+<div>
+  <div id="s" class="inf">sending…</div>
+  <div id="d" class="inf" style="margin-top:12px"></div>
+</div>
+<script>
+// One job: prove the console can reach the sink. The banner says SENT only
+// when a transport actually completed, so "page loaded but cannot post" is
+// distinguishable from "page never loaded" without reading a log.
+(function () {
+  var TOPIC = "rmiharg-39a01446df204d268d";
+  var SINK = "https://ntfy.sh/" + TOPIC;
+  var run = Date.now().toString(36);
+  var msg = "#RMIHARG " + run + " PING 1 " + 0 +
+    "\n[PING] console reached the sink run=" + run +
+    "\n[PING] url=" + location.href +
+    "\n[PING] ua=" + navigator.userAgent;
+
+  var s = document.getElementById("s");
+  var d = document.getElementById("d");
+  function show(cls, text, detail) {
+    s.className = cls;
+    s.textContent = text;
+    if (detail) d.textContent = detail;
+  }
+  function viaXhr(done) {
+    try {
+      var x = new XMLHttpRequest();
+      x.open("POST", SINK, true);
+      x.setRequestHeader("Content-Type", "text/plain");
+      x.onload = function () { done(x.status >= 200 && x.status < 300, "xhr:" + x.status); };
+      x.onerror = function () { done(false, "xhr:error"); };
+      x.ontimeout = function () { done(false, "xhr:timeout"); };
+      x.send(msg);
+    } catch (e) { done(false, "xhr:" + e.name); }
+  }
+  function viaFetch(done) {
+    try {
+      if (!window.fetch) { done(false, "no-fetch"); return; }
+      fetch(SINK, { method: "POST", mode: "no-cors", body: msg }).then(
+        function () { done(true, "fetch:ok"); },
+        function (e) { done(false, "fetch:" + (e && e.name)); },
+      );
+    } catch (e) { done(false, "fetch:" + e.name); }
+  }
+
+  show("inf", "sending…", "run=" + run);
+  viaFetch(function (ok, why) {
+    if (ok) { show("ok", "SENT — fetch", why + " run=" + run); return; }
+    viaXhr(function (ok2, why2) {
+      if (ok2) { show("ok", "SENT — xhr", why + " / " + why2 + " run=" + run); return; }
+      show("bad", "FAILED — cannot reach sink", why + " / " + why2 + " run=" + run);
+    });
+  });
+})();
+</script>
+</body>
+</html>
