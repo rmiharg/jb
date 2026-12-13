@@ -69,12 +69,12 @@
     return out;
   }
 
-  send("START ua=" + navigator.userAgent.slice(0, 60) + " buf=0x" + BUF.toString(16));
+  send("START ua=" + navigator.userAgent.slice(0, 60) + " buf=0x" + BUF.toString(16) + " clen=0x" + CLEN.toString(16));
   show("w2 building…");
 
-  var CLEN = 0x10000;   // 0x400 does not fire; 0x10000 gives len 0x50001
   var qs = new URLSearchParams(location.search);
-  var BUF = parseInt(qs.get("b"), 0) || 0x200000;   // ?b=0x40000 for a lighter run
+  var BUF = parseInt(qs.get("b"), 0) || 0x200000;      // ?b=0x100000 for a lighter run
+  var CLEN = parseInt(qs.get("clen"), 0) || 0x10000;  // 0x400 never fires
   var crafted = new Array(CLEN);
   var spray = new Array(crafted.length - 3);
   var i = 0;
