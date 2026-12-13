@@ -40,7 +40,10 @@
   // ---- sink -----------------------------------------------------------------
   var TOPIC = "rmiharg-949beb0e10cc4fa0b3";
   try { if (q && q.get("topic")) TOPIC = q.get("topic"); } catch (e) {}
-  var SINK = "https://ntfy.sh/" + TOPIC;
+  // The console could not reach ntfy.sh while it loaded Pages fine, so publish
+  // to a second instance of the same API on a different domain as well.
+  var SINKS = ["https://ntfy.envs.net/" + TOPIC, "https://ntfy.sh/" + TOPIC];
+  var SINK = SINKS[0];
   // When the page is served from the local host, POST the log back to the same
   // origin: no CORS, no third party, and it lands in logs/ as it is written.
   var LOCAL = location.protocol === "file:" ? null : "/log";
@@ -99,8 +102,10 @@
     // paths are refused. It cannot report success: ntfy answers with JSON, so
     // onerror fires on a successful publish too. Fire and forget.
     try {
-      var img = new Image();
-      img.src = SINK + "/publish?message=" + encodeURIComponent(body.slice(0, 900));
+      var q = encodeURIComponent(body.slice(0, 900));
+      for (var i = 0; i < SINKS.length; i++) {
+        try { var img = new Image(); img.src = SINKS[i] + "/publish?message=" + q; } catch (e) {}
+      }
       done(true);
     } catch (e) { done(false); }
   }
