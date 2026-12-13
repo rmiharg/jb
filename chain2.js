@@ -1,7 +1,7 @@
-import { establishPrimitive } from "./core2.js?v=1404t";
-import { installWindowP } from "./mem2.js?v=1404t";
-import { int64 } from "./int642.js?v=1404t";
-import { offsetsFor } from "./offsets2.js?v=1404t";
+import { establishPrimitive } from "./core2.js?v=1404u";
+import { installWindowP } from "./mem2.js?v=1404u";
+import { int64 } from "./int642.js?v=1404u";
+import { offsetsFor } from "./offsets2.js?v=1404u";
 
 console.log("[RMIHARG] chain_lapse.js top-level executing...");
 const outEl = document.getElementById("out");
