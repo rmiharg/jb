@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>types2</title>
+<style>
+  html,body{margin:0;background:#000;color:#c0ffc0;font:13px/1.45 monospace;padding:8px}
+  #big{font:16px/1.4 monospace;font-weight:700;white-space:pre-wrap;word-break:break-all}
+  #log{color:#9a85b8;font-size:10px;white-space:pre-wrap;margin-top:8px}
+</style>
+</head>
+<body>
+<div id="big">types2 starting…</div>
+<div id="log"></div>
+<script>
+// The duplicate-reference corruption only fires when the graph carries the
+// large filler with a BigInt at index 0. types.html used tiny graphs, so every
+// case cloned cleanly and proved nothing. This version keeps the trigger (a
+// 4096-entry filler, which pm9 showed fires in 24 ms) and moves the duplicate
+// pair into an object and a Map, with an array as the control.
+(function () {
+  "use strict";
+  var big = document.getElementById("big");
+  var logEl = document.getElementById("log");
+  var TOPIC = "rmiharg-949beb0e10cc4fa0b3";
+  var seq = 0;
+  function send(line) {
+    seq++;
+    var t = "TYPE2 " + seq + " " + line;
+    try { var img = new Image(); img.src = "https://ntfy.envs.net/" + TOPIC + "/publish?message=" + encodeURIComponent(t); } catch (e) {}
+    try { console.log("[TYPE2] " + t); } catch (e) {}
+    logEl.textContent += t + "\n";
+  }
+  function show(t) { big.textContent = t; }
+
+  var FILLER = 4096;
+  function filler() {
+    var f = new Array(FILLER);
+    f[0] = 1n << 40n;                 // the trigger
+    for (var i = 1; i < FILLER; i++) f[i] = {};
+    return f;
+  }
+
+  var ref = { kind: "ref" };
+  function classify(v) {
+    if (v === ref) return "ref";
+    if (v === undefined) return "undef";
+    if (v === null) return "null";
+    if (typeof v !== "object") return "prim:" + typeof v;
+    var k = -1; try { k = Object.keys(v).length; } catch (e) {}
+    return "obj:keys=" + k;
+  }
+
+  var cases = [
+    ["array", function () { return [filler(), [ref, ref]]; },
+      { dup: function (s) { return s[1][0] === s[1][1]; }, get: function (s) { return s[1][1]; } }],
+    ["object", function () { return [filler(), { a: ref, b: ref }]; },
+      { dup: function (s) { return s[1].a === s[1].b; }, get: function (s) { return s[1].b; } }],
+    ["map", function () { return [filler(), new Map([["a", ref], ["b", ref]])]; },
+      { dup: function (s) { return s[1].get("a") === s[1].get("b"); }, get: function (s) { return s[1].get("b"); } }],
+  ];
+
+  var at = 0;
+  function next() {
+    if (at >= cases.length) { send("DONE"); return; }
+    var c = cases[at++];
+    var graph = null;
+    var done = false;
+    function finish(ev, st) {
+      if (done) return;
+      done = true;
+      var line = c[0] + " ev=" + ev;
+      try { line += " dup=" + c[2].dup(st); } catch (e) { line += " dup=throw"; }
+      try { line += " where=" + classify(c[2].get(st)); } catch (e) { line += " where=throw"; }
+      send(line);
+      show(line);
+      setTimeout(next, 300);
+    }
+    try {
+      graph = c[1]();
+      var onMsg = function (e) {
+        window.removeEventListener("message", onMsg);
+        finish("message", e.data);
+      };
+      window.addEventListener("message", onMsg);
+      window.postMessage(graph, "*");
+      setTimeout(function () {
+        window.removeEventListener("message", onMsg);
+        finish("timeout", null);
+      }, 8000);
+    } catch (e) {
+      finish("throw:" + e.name, null);
+    }
+  }
+
+  send("START filler=" + FILLER + " ua=" + navigator.userAgent.slice(0, 60));
+  setTimeout(next, 200);
+})();
+</script>
+</body>
+</html>
