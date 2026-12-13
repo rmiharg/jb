@@ -169,11 +169,13 @@
     // status because ntfy sends CORS headers), then opaque fetch, then image.
     postLocal(body, function (okL) {
       if (okL) { finish(true); return; }
-      postXhr(body, function (ok) {
-        if (ok) { finish(true); return; }
-        postFetch(body, function (ok2) {
-          if (ok2) { finish(true); return; }
-          postImage(body, function () { finish(false); });
+      // Image GET next: a plain subresource load, immune to CORS, and it either
+      // leaves the browser or it does not. Treat it as delivered (it is one-way).
+      postImage(body, function (okI) {
+        if (okI) { finish(true); return; }
+        postXhr(body, function (ok) {
+          if (ok) { finish(true); return; }
+          postFetch(body, function () { finish(false); });
         });
       });
     });
