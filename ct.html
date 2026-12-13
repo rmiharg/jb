@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clone entry points</title>
+<style>
+  html,body{margin:0;background:#0a0a0a;color:#c0ffc0;font:12px/1.45 monospace;padding:8px}
+  #log{white-space:pre-wrap;word-break:break-all}
+  .ok{color:#58d68d}.bad{color:#ff6b5e}.inf{color:#9a85b8}
+</style>
+</head>
+<body>
+<div id="log"></div>
+<textarea id="logdump" readonly style="display:none"></textarea>
+<script src="logpipe2.js"></script>
+<script>
+// The SlopKit bug was a duplicate-reference confusion in the structured clone
+// deserializer, reached through history.replaceState/state. 14.04 patches how
+// that reference resolves -- but the serializer itself still emits the malformed
+// graph (length 327681 on every run). Every other API that runs the same
+// SerializedScriptValue code is a candidate for the unpatched resolution.
+//
+// This page feeds the identical graph through each entry point and reports,
+// per API: did the duplicate stay shared, and if not, what did slot 2 become?
+//   alias=probe   -> resolved to the probe object in our table (in-bounds)
+//   alias=ref     -> duplicate preserved (clean clone; patched API)
+//   alias=clone   -> a fresh copy of the probe
+//   alias=foreign -> NOT in our graph: the read left the table (this is the bug)
+(function () {
+  "use strict";
+  var logEl = document.getElementById("log");
+  function say(tag, msg, cls) {
+    var line = "[" + tag + "] " + msg;
+    console.log(line);
+    try {
+      var d = document.createElement("div");
+      d.className = cls || "";
+      d.textContent = line;
+      logEl.appendChild(d);
+    } catch (e) {}
+  }
+
+  var FILLER = 0xfffd;      // same shape as the chain: 65533 filler entries
+  var CI = 0xffff;          // control index, gives the 327681 clone length
+  var CTRL = -64000;
+
+  function buildGraph() {
+    var ref = { kind: "ref", n: 0x5151 };
+    var filler = new Array(FILLER);
+    var huge = 1n << 40n;              // load-bearing: without it the clone is clean
+    filler[0] = huge;
+    for (var i = 1; i < FILLER - 1; i++) filler[i] = {};
+    var probe = { probe: 0x51 };        // last object in the table
+    filler[FILLER - 1] = probe;
+    var root = new Array(CI + 1);
+    root[0] = filler;
+    root[1] = ref;
+    root[2] = ref;                      // the duplicate under test
+    root[CI] = CTRL;
+    return { root: root, filler: filler, probe: probe, ref: ref };
+  }
+
+  function describe(st, g) {
+    if (st === null || typeof st !== "object") {
+      return "type=" + (st === null ? "null" : typeof st);
+    }
+    var out = "isarr=" + Array.isArray(st);
+    out += "-len=" + st.length;
+    var dup = false, cand = null;
+    try { dup = st[1] === st[2]; cand = st[2]; } catch (e) {}
+    out += "-dup=" + dup;
+    var kind = "?";
+    if (dup) {
+      // duplicate preserved: a normal clone, nothing to investigate here
+      kind = "dup";
+    } else if (cand === undefined) kind = "undef";
+    else if (cand === null) kind = "null";
+    else if (cand === g.probe) kind = "probe";
+    else if (cand === g.ref) kind = "ref";
+    else if (cand === st[0]) kind = "filler";
+    else if (cand === st) kind = "self";
+    else if (typeof cand !== "object") kind = "prim:" + typeof cand;
+    else {
+      var keys = 0;
+      try { keys = Object.keys(cand).length; } catch (e) {}
+      if (keys && cand.probe !== undefined) kind = "clone";
+      else kind = "foreign";
+    }
+    out += "-alias=" + kind;
+    if (kind === "clone" && cand && cand !== undefined) {
+      try { out += "-probeval=0x" + (cand.probe >>> 0).toString(16); } catch (e) {}
+    }
+    return out;
+  }
+
+  var results = {};
+
+  function record(api, line) {
+    // "dup" is the healthy case; anything else means this API's deserializer
+    // resolved the duplicate reference differently, which is the whole point.
+    var interesting = line.indexOf("alias=dup") < 0 && line.indexOf("not-applicable") < 0 &&
+      line.indexOf("absent") < 0;
+    say("CT-API", "api=" + api + "-" + line, interesting ? "ok" : "inf");
+    var m = /alias=([a-z:]+)/.exec(line);
+    results[api] = m ? m[1] : (line.indexOf("not-applicable") >= 0 ? "n/a" : "?");
+  }
+
+  // ---- 1. history.replaceState / history.state ----------------------------
+  function testHistory(done) {
+    var g = buildGraph();
+    try {
+      history.replaceState(g.root, "");
+      var st = history.state;
+      record("history", describe(st, g));
+      try { history.replaceState(null, ""); } catch (e) {}
+    } catch (e) {
+      record("history", "throw=" + e.name);
+    }
+    done();
+  }
+
+  // ---- 2. postMessage (same window, structured clone) ---------------------
+  function testPostMessage(done) {
+    var g = buildGraph();
+    var finished = false;
+    function finish(line) {
+      if (finished) return;
+      finished = true;
+      record("postMessage", line);
+      done();
+    }
+    try {
+      window.addEventListener("message", function onMsg(ev) {
+        window.removeEventListener("message", onMsg);
+        finish(describe(ev.data, g));
+      });
+      window.postMessage(g.root, "*");
+      setTimeout(function () { finish("timeout"); }, 4000);
+    } catch (e) {
+      finish("throw=" + e.name);
+      done();
+    }
+  }
+
+  // ---- 3. structuredClone (if this build has it) --------------------------
+  function testStructuredClone(done) {
+    var g = buildGraph();
+    try {
+      if (typeof structuredClone !== "function") { record("structuredClone", "absent"); done(); return; }
+      record("structuredClone", describe(structuredClone(g.root), g));
+    } catch (e) {
+      record("structuredClone", "throw=" + e.name);
+    }
+    done();
+  }
+
+  // ---- 4. IndexedDB round trip -------------------------------------------
+  function testIdb(done) {
+    var g = buildGraph();
+    var finished = false;
+    function finish(line) {
+      if (finished) return;
+      finished = true;
+      record("idb", line);
+      done();
+    }
+    try {
+      if (!window.indexedDB) { finish("absent"); done(); return; }
+      var open = indexedDB.open("rmiharg-ct", 1);
+      open.onupgradeneeded = function () {
+        try { open.result.createObjectStore("s"); } catch (e) {}
+      };
+      open.onerror = function () { finish("open-error"); };
+      open.onsuccess = function () {
+        var db = open.result;
+        try {
+          var tx = db.transaction("s", "readwrite");
+          var store = tx.objectStore("s");
+          store.put(g.root, "k");
+          tx.oncomplete = function () {
+            var tx2 = db.transaction("s", "readonly");
+            var rq = tx2.objectStore("s").get("k");
+            rq.onsuccess = function () { finish(describe(rq.result, g)); };
+            rq.onerror = function () { finish("get-error"); };
+          };
+          tx.onerror = function () { finish("put-error"); };
+        } catch (e) { finish("throw=" + e.name); }
+      };
+      setTimeout(function () { finish("timeout"); }, 6000);
+    } catch (e) { finish("throw=" + e.name); }
+  }
+
+  // ---- 5. Cache API (stores a serialized Response body) -------------------
+  function testCache(done) {
+    // A Response body is a byte stream, not a structured clone, so this is a
+    // control: it should always report "not-applicable" rather than confuse
+    // the summary.
+    record("cache", "not-applicable");
+    done();
+  }
+
+  var steps = [
+    ["history", testHistory],
+    ["postMessage", testPostMessage],
+    ["structuredClone", testStructuredClone],
+    ["idb", testIdb],
+    ["cache", testCache],
+  ];
+  var at = 0;
+
+  function next() {
+    if (at >= steps.length) {
+      var line = "";
+      for (var k in results) line += k + "=" + results[k] + " ";
+      say("CT-SUMMARY", line.trim(), "ok");
+      return;
+    }
+    var s = steps[at++];
+    setTimeout(function () {
+      try { s[1](function () { setTimeout(next, 250); }); }
+      catch (e) { record(s[0], "throw=" + e.name); setTimeout(next, 250); }
+    }, 200);
+  }
+
+  say("CT-START", "filler=" + FILLER + "-ci=" + CI + "-ua=" + navigator.userAgent, "inf");
+  next();
+})();
+</script>
+</body>
+</html>
