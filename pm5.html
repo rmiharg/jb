@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>pm probe</title>
+<style>
+  html,body{margin:0;background:#000;color:#c0ffc0;font:15px/1.5 monospace;padding:10px}
+  #big{font:26px/1.35 monospace;font-weight:700;white-space:pre-wrap;word-break:break-all}
+  #small{color:#9a85b8;white-space:pre-wrap;margin-top:14px}
+</style>
+</head>
+<body>
+<div id="big">pm probe v5\nstarting…</div>
+<div id="small"></div>
+<textarea id="logdump" readonly style="display:none"></textarea>
+<script src="logpipe2.js?v=1405a"></script>
+<script>
+(function () {
+  "use strict";
+  var big = document.getElementById("big");
+  var small = document.getElementById("small");
+  function say(tag, msg) {
+    console.log("[" + tag + "] " + msg);
+    small.textContent += "[" + tag + "] " + msg + "\n";
+  }
+  function show(text) { big.textContent = text; }
+
+  var FILLER = 0xfffd, CI = 0xffff;
+  var SENTINEL = 1234567.891;
+
+  function bits(n) {
+    try {
+      var f = new Float64Array(1), u = new Uint32Array(f.buffer);
+      f[0] = n;
+      return (u[1] >>> 0).toString(16).padStart(8, "0") + (u[0] >>> 0).toString(16).padStart(8, "0");
+    } catch (e) { return "?"; }
+  }
+
+  var ref = { kind: "ref" };
+  var filler = new Array(FILLER);
+  filler[0] = 1n << 40n;                    // load-bearing for the corruption
+  for (var i = 1; i < FILLER - 1; i++) filler[i] = {};
+  filler[FILLER - 1] = SENTINEL;            // a double nobody else in the graph holds
+  var root = new Array(CI + 1);
+  root[0] = filler;
+  root[1] = ref;
+  root[2] = ref;                            // duplicate under test
+  root[CI] = -64000;
+
+  show("pm probe v5\nsending…\nUA: " + navigator.userAgent);
+
+  var done = false;
+  function finish(st, why) {
+    if (done) return;
+    done = true;
+    var out = "pm probe v5\n";
+    out += "event=" + why + "\n";
+    out += "isArray=" + (Array.isArray(st)) + "\n";
+    out += "len=" + (st && st.length) + "\n";
+    out += "dup=" + (st && st[1] === st[2]) + "\n";
+    var v = null;
+    try { v = st[2]; } catch (e) {}
+    out += "slotType=" + (v === null ? "null" : typeof v) + "\n";
+    if (typeof v === "number") {
+      out += "slotVal=" + String(v).slice(0, 22) + "\n";
+      out += "slotBits=0x" + bits(v) + "\n";
+      out += "isSentinel=" + (v === SENTINEL) + "\n";
+    } else if (v && typeof v === "object") {
+      var k = -1;
+      try { k = Object.keys(v).length; } catch (e) {}
+      out += "slotKeys=" + k + "\n";
+      try { out += "slotCtor=" + (v.constructor && v.constructor.name || "?") + "\n"; } catch (e) {}
+    }
+    out += "sameAsRef=" + (v === ref);
+    show(out);
+    say("PM5", out.replace(/\n/g, "-"));
+  }
+
+  try {
+    window.addEventListener("message", function (ev) {
+      finish(ev.data, "message");
+    });
+    window.postMessage(root, "*");
+    setTimeout(function () { finish(null, "timeout"); }, 5000);
+  } catch (e) {
+    finish(null, "throw:" + e.name);
+  }
+})();
+</script>
+</body>
+</html>
