@@ -43,13 +43,13 @@ main,footer,#livelog{display:none!important}
 }catch(e){}})();
 </script>
 <textarea id="logdump" readonly style="position:fixed;inset:0;width:100%;height:100%;background:#0a0a0a;color:#c0c0c0;border:none;padding:10px 10px 40vh 10px;font:11px/1.4 'SF Mono',Menlo,Consolas,monospace;resize:none;z-index:200;-webkit-user-select:text;user-select:text" onclick="this.select()"></textarea>
-<script src="logpipe2.js?v=1404s"></script>
-<script src="logger2.js?v=1404s"></script>
+<script src="logpipe2.js?v=1404t"></script>
+<script src="logger2.js?v=1404t"></script>
 <script>
 (function(){
   console.log("[RMIHARG] logger loaded, attempting dynamic import...");
   try {
-    import("./chain2.js?v=1404s").then(function(mod){
+    import("./chain2.js?v=1404t").then(function(mod){
       console.log("[RMIHARG] module loaded OK, exports: " + Object.keys(mod));
     })["catch"](function(e){
       console.error("[RMIHARG] IMPORT FAILED: " + e.name + ": " + e.message);
@@ -60,7 +60,7 @@ main,footer,#livelog{display:none!important}
     console.error("[RMIHARG] dynamic import() not supported: " + e2.message);
     var s = document.createElement("script");
     s.type = "module";
-    s.textContent = 'import "./chain2.js?v=1404s";';
+    s.textContent = 'import "./chain2.js?v=1404t";';
     document.body.appendChild(s);
   }
 })();
