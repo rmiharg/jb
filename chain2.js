@@ -1,7 +1,7 @@
-import { establishPrimitive } from "./core2.js?v=1404j";
-import { installWindowP } from "./mem2.js?v=1404j";
-import { int64 } from "./int642.js?v=1404j";
-import { offsetsFor } from "./offsets2.js?v=1404j";
+import { establishPrimitive } from "./core2.js?v=1404k";
+import { installWindowP } from "./mem2.js?v=1404k";
+import { int64 } from "./int642.js?v=1404k";
+import { offsetsFor } from "./offsets2.js?v=1404k";
 
 console.log("[RMIHARG] chain_lapse.js top-level executing...");
 const outEl = document.getElementById("out");
@@ -288,7 +288,7 @@ function makeRpc(worker) {
         // attempt 2 or 3. One extra attempt costs only a retry, not a reboot,
         // because nothing is freed twice until the Lapse race commits.
         const MAX_SSV_ATTEMPTS = params.has("attempts")
-            ? Math.max(1, parseInt(params.get("attempts"), 10) || 4) : 4;
+            ? Math.max(1, parseInt(params.get("attempts"), 10) || 6) : 6;
 
         const STOP_PRECOMMIT = params.get("stop") === "precommit";
 
