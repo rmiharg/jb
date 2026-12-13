@@ -84,7 +84,29 @@ var RMIHARG_WEBHOOK = "https://discord.com/api/webhooks/1581177823756943430/GDr0
     };
   }
 
-  /* ---- send to Discord webhook ---- */
+  /* ---- send to the log pipe (and Discord, best effort) ---- */
+  //
+  // The old path POSTed application/json straight to Discord. That is not a
+  // CORS "simple request", so the browser had to send an OPTIONS preflight
+  // first -- and on this WebKit that preflight is what failed, which printed
+  // "Report failed to send" over a console that was actually fine. The report
+  // now goes through window.RMIHARG_PIPE (text/plain, no preflight); Discord
+  // is kept as a second attempt and its result no longer decides the banner.
+  function sendReport(info, callback) {
+    var body = "=== CRASH REPORT " + info.fw + " ===\n"
+      + "page=" + info.page + "\nurl=" + info.url + "\nua=" + info.ua + "\n"
+      + "act=" + info.act + "\nstate=" + info.state + "\n"
+      + "log:\n" + info.log.join("\n");
+
+    var pipe = (typeof window !== "undefined") ? window.RMIHARG_PIPE : null;
+    if (pipe && typeof pipe.send === "function") {
+      pipe.send(body, "CRASH", function (ok) { if (callback) callback(!!ok); });
+      if (RMIHARG_WEBHOOK) sendToDiscord(info, function () {});
+      return;
+    }
+    if (RMIHARG_WEBHOOK) { sendToDiscord(info, callback); return; }
+    if (callback) callback(false);
+  }
   function sendToDiscord(info, callback) {
     if (!RMIHARG_WEBHOOK) { if (callback) callback(false); return; }
 
@@ -147,15 +169,15 @@ var RMIHARG_WEBHOOK = "https://discord.com/api/webhooks/1581177823756943430/GDr0
     s.backdropFilter = "blur(10px)"; s.webkitBackdropFilter = "blur(10px)";
     document.body.appendChild(ov);
 
-    if (RMIHARG_WEBHOOK) {
-      sendToDiscord(info, function (ok) {
+    if (RMIHARG_WEBHOOK || (window.RMIHARG_PIPE && window.RMIHARG_PIPE.send)) {
+      sendReport(info, function (ok) {
         var el = document.getElementById("cr_msg");
         if (el) {
           if (ok) {
-            el.textContent = "Crash report sent — reboot & retry";
+            el.textContent = "Crash log uploaded — reboot & retry";
             el.style.color = "#58d68d";
           } else {
-            el.textContent = "Report failed to send — reboot & retry";
+            el.textContent = "Upload failed — log still in the textarea";
           }
         }
       });
