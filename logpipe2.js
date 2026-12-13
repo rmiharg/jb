@@ -52,7 +52,11 @@
   // A local harness run (file://) must never reach the production sink. This is
   // a guard, not a courtesy: two desktop test runs leaked into the console log
   // because a file:// page cannot be given a ?sink=off query by the tooling.
-  try { if (location.protocol === "file:") pipeOn = false; } catch (e) {}
+  // Only a real web origin reports. The desktop preview uses its own scheme
+  // (oc-preview:), so testing for file: was not enough -- two desktop runs
+  // still reached the sink. Allow-list http/https instead of deny-listing.
+  try { if (!/^https?:$/.test(location.protocol)) pipeOn = false; } catch (e) {}
+  try { if (q && q.get("sink") === "off") pipeOn = false; } catch (e) {}
 
   function postFetch(body, done) {
     try {
