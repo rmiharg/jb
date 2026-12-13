@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clone entry points v4</title>
+<style>
+  html,body{margin:0;background:#0a0a0a;color:#c0ffc0;font:12px/1.45 monospace;padding:8px}
+  #log{white-space:pre-wrap;word-break:break-all}
+  .ok{color:#58d68d}.bad{color:#ff6b5e}.inf{color:#9a85b8}
+</style>
+</head>
+<body>
+<div id="verdict" style="position:fixed;top:0;left:0;right:0;z-index:10;
+     background:#000;border-bottom:2px solid #58d68d;padding:10px;
+     font:18px/1.4 monospace;color:#58d68d;white-space:pre-wrap">
+  running…
+</div>
+<div id="log" style="margin-top:80px"></div>
+<textarea id="logdump" readonly style="display:none"></textarea>
+<script src="logpipe2.js?v=1404y"></script>
+<script>
+// The SlopKit bug was a duplicate-reference confusion in the structured clone
+// deserializer, reached through history.replaceState/state. 14.04 patches how
+// that reference resolves -- but the serializer itself still emits the malformed
+// graph (length 327681 on every run). Every other API that runs the same
+// SerializedScriptValue code is a candidate for the unpatched resolution.
+//
+// This page feeds the identical graph through each entry point and reports,
+// per API: did the duplicate stay shared, and if not, what did slot 2 become?
+//   alias=probe   -> resolved to the probe object in our table (in-bounds)
+//   alias=ref     -> duplicate preserved (clean clone; patched API)
+//   alias=clone   -> a fresh copy of the probe
+//   alias=foreign -> NOT in our graph: the read left the table (this is the bug)
+(function () {
+  "use strict";
+  var logEl = document.getElementById("log");
+  function say(tag, msg, cls) {
+    var line = "[" + tag + "] " + msg;
+    console.log(line);
+    try {
+      var d = document.createElement("div");
+      d.className = cls || "";
+      d.textContent = line;
+      logEl.appendChild(d);
+    } catch (e) {}
+  }
+
+  var FILLER = 0xfffd;      // same shape as the chain: 65533 filler entries
+  var CI = 0xffff;          // control index, gives the 327681 clone length
+  var CTRL = -64000;
+
+  function buildGraph() {
+    var ref = { kind: "ref", n: 0x5151 };
+    var filler = new Array(FILLER);
+    var huge = 1n << 40n;              // load-bearing: without it the clone is clean
+    filler[0] = huge;
+    for (var i = 1; i < FILLER - 1; i++) filler[i] = {};
+    var probe = { probe: 0x51 };        // last object in the table
+    filler[FILLER - 1] = probe;
+    var root = new Array(CI + 1);
+    root[0] = filler;
+    root[1] = ref;
+    root[2] = ref;                      // the duplicate under test
+    root[CI] = CTRL;
+    return { root: root, filler: filler, probe: probe, ref: ref };
+  }
+
+  function describe(st, g) {
+    if (st === null || typeof st !== "object") {
+      return "type=" + (st === null ? "null" : typeof st);
+    }
+    var out = "isarr=" + Array.isArray(st);
+    out += "-len=" + st.length;
+    var dup = false, cand = null;
+    try { dup = st[1] === st[2]; cand = st[2]; } catch (e) {}
+    out += "-dup=" + dup;
+    var kind = "?";
+    if (dup) {
+      // duplicate preserved: a normal clone, nothing to investigate here
+      kind = "dup";
+    } else if (cand === undefined) kind = "undef";
+    else if (cand === null) kind = "null";
+    else if (cand === g.probe) kind = "probe";
+    else if (cand === g.ref) kind = "ref";
+    else if (cand === st[0]) kind = "filler";
+    else if (cand === st) kind = "self";
+    else if (typeof cand !== "object") kind = "prim:" + typeof cand;
+    else {
+      var keys = 0;
+      try { keys = Object.keys(cand).length; } catch (e) {}
+      if (keys && cand.probe !== undefined) kind = "clone";
+      else kind = "foreign";
+    }
+    out += "-alias=" + kind;
+    if (kind === "clone" && cand && cand !== undefined) {
+      try { out += "-probeval=0x" + (cand.probe >>> 0).toString(16); } catch (e) {}
+    }
+    return out;
+  }
+
+  var results = {};
+  var DET = {};
+
+  function record(api, line) {
+    var interesting = line.indexOf("alias=dup") < 0 && line.indexOf("not-applicable") < 0 &&
+      line.indexOf("absent") < 0;
+    say("CT-API", "api=" + api + "-" + line, interesting ? "ok" : "inf");
+    var m = /alias=([a-z:]+)/.exec(line);
+    results[api] = m ? m[1] : (line.indexOf("not-applicable") >= 0 ? "n/a" : "?");
+    DET[api] = line;
+  }
+
+  function bitsOf(n) {
+    try {
+      var f = new Float64Array(1), u = new Uint32Array(f.buffer);
+      f[0] = n;
+      return (u[1] >>> 0).toString(16).padStart(8, "0") + (u[0] >>> 0).toString(16).padStart(8, "0");
+    } catch (e) { return "?"; }
+  }
+
+  // Report the slot in full: a pointer that arrived as a double and a double we
+  // placed ourselves are indistinguishable by type, only by value.
+  function slotLine(st, g, tag) {
+    var base = describe(st, g);
+    try {
+      if (st && typeof st === "object" && st[2] !== null && typeof st[2] !== "object") {
+        base += "-slot2=" + String(st[2]).slice(0, 24) + "-bits=0x" + bitsOf(Number(st[2]));
+      }
+      if (st && typeof st === "object") base += "-stlen=" + st.length;
+    } catch (e) {}
+    return tag ? tag + "-" + base : base;
+  }
+
+  var SENTINEL = 1234567.891;
+
+  function buildGraphDoubleLast() {
+    var g = buildGraph();
+    g.filler[FILLER - 1] = SENTINEL;   // was the probe object
+    g.probe = null;
+    return g;
+  }
+
+  // ---- 1. capabilities ----------------------------------------------------
+  function testCaps(done) {
+    var caps = [];
+    function t(name, v) { caps.push(name + "=" + (v ? "yes" : "no")); }
+    t("structuredClone", typeof structuredClone === "function");
+    t("indexedDB", !!window.indexedDB);
+    t("Worker", typeof Worker === "function");
+    t("MessageChannel", typeof MessageChannel === "function");
+    t("BigInt", typeof BigInt === "function");
+    t("SharedArrayBuffer", typeof SharedArrayBuffer === "function");
+    t("WebAssembly", typeof WebAssembly === "object");
+    say("CT-CAPS", caps.join("-"), "inf");
+    done();
+  }
+
+  // ---- 2. postMessage, object at the last slot ----------------------------
+  function testPmObject(done) {
+    var g = buildGraph();
+    pmOnce(g, "pm-obj", done);
+  }
+
+  // ---- 3. postMessage, our own double at the last slot --------------------
+  function testPmDouble(done) {
+    var g = buildGraphDoubleLast();
+    pmOnce(g, "pm-dbl", done);
+  }
+
+  // ---- 4. MessageChannel, double at the last slot -------------------------
+  function testChannelDouble(done) {
+    var g = buildGraphDoubleLast();
+    var finished = false;
+    function finish(line) { if (finished) return; finished = true; record("channel-dbl", line); done(); }
+    try {
+      if (typeof MessageChannel !== "function") { finish("absent"); return; }
+      var ch = new MessageChannel();
+      ch.port1.onmessage = function (ev) { finish(slotLine(ev.data, g)); };
+      ch.port2.postMessage(g.root);
+      setTimeout(function () { finish("timeout"); }, 4000);
+    } catch (e) { finish("throw=" + e.name); }
+  }
+
+  function pmOnce(g, name, done) {
+    var finished = false;
+    function finish(line) { if (finished) return; finished = true; record(name, line); done(); }
+    try {
+      window.addEventListener("message", function onMsg(ev) {
+        window.removeEventListener("message", onMsg);
+        finish(slotLine(ev.data, g, name));
+      });
+      window.postMessage(g.root, "*");
+      setTimeout(function () { finish("timeout"); }, 4000);
+    } catch (e) { finish("throw=" + e.name); }
+  }
+
+  // ---- 5. history with a small graph (quota check) ------------------------
+  function testHistorySmall(done) {
+    var ref = { kind: "ref" };
+    var filler = new Array(1024);
+    filler[0] = 1n << 40n;
+    for (var i = 1; i < 1023; i++) filler[i] = {};
+    filler[1023] = SENTINEL;
+    var root = new Array(1025);
+    root[0] = filler; root[1] = ref; root[2] = ref; root[1024] = -64000;
+    try {
+      history.replaceState(root, "");
+      var st = history.state;
+      var line = "isarr=" + Array.isArray(st) + "-len=" + (st && st.length) +
+        "-dup=" + (st && st[1] === st[2]) + "-slot2=" +
+        (st && typeof st[2] === "number" ? String(st[2]).slice(0, 24) + "-bits=0x" + bitsOf(Number(st[2])) : typeof (st && st[2]));
+      record("hist-small", line);
+      try { history.replaceState(null, ""); } catch (e) {}
+    } catch (e) { record("hist-small", "throw=" + e.name); }
+    done();
+  }
+
+  // ---- 6. cache (control) -------------------------------------------------
+  function testCache(done) { record("cache", "not-applicable"); done(); }
+
+  var steps = [
+    ["caps", testCaps],
+    ["pm-obj", testPmObject],
+    ["pm-dbl", testPmDouble],
+    ["channel-dbl", testChannelDouble],
+    ["hist-small", testHistorySmall],
+    ["cache", testCache],
+  ];;
+  var at = 0;
+
+  function next() {
+    if (at >= steps.length) {
+      var line = "";
+      for (var k in results) line += k + "=" + results[k] + " ";
+      say("CT-SUMMARY", line.trim(), "ok");
+      // The verdict has to be readable off the screen: the log pipeline is a
+      // convenience, not a requirement, and a console that cannot report still
+      // has to be able to tell us the answer.
+      var v = document.getElementById("verdict");
+      if (v) {
+        var bad = /=(probe|foreign|clone|undef)/.test(line);
+        v.style.color = bad ? "#58d68d" : "#9a85b8";
+        v.style.borderBottomColor = bad ? "#58d68d" : "#9a85b8";
+        v.textContent = line.trim();
+      }
+      return;
+    }
+    var s = steps[at++];
+    setTimeout(function () {
+      try { s[1](function () { setTimeout(next, 250); }); }
+      catch (e) { record(s[0], "throw=" + e.name); setTimeout(next, 250); }
+    }, 200);
+  }
+
+  say("CT-START", "filler=" + FILLER + "-ci=" + CI + "-ua=" + navigator.userAgent, "inf");
+  // Show the build and the UA immediately: if the banner never changes from
+  // this, the page that ran is not this page (cache), or the script died at
+  // parse time before anything could run.
+  var _v = document.getElementById("verdict");
+  if (_v) {
+    _v.textContent = "ct4 running\n" + navigator.userAgent;
+  }
+  next();
+})();
+</script>
+</body>
+</html>
