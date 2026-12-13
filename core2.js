@@ -168,7 +168,16 @@ const symbolToString = Symbol.prototype.toString;
 const _gOverride = (function () {
   const out = {};
   try {
-    const q = new URLSearchParams(location.search).getAll("g");
+    const params = new URLSearchParams(location.search);
+    // run58: typing on a controller is the real bottleneck, so known parameter
+    // sets get one-letter names. ?x=1 is the groom measured on a working 14.04
+    // build (groom n=512, predecessor 65536 qwords = 0x80000).
+    const preset = params.get("x");
+    if (preset === "1" || preset === "dev") {
+      out.drain = 512;
+      out.pred = 0x80000;
+    }
+    const q = params.getAll("g");
     for (const item of q) {
       const [k, v] = item.split(":");
       const n = v && v.startsWith("0x") ? parseInt(v, 16) : parseInt(v, 10);
@@ -241,7 +250,7 @@ const IDENT_OFFSET = 0x20;
 const LEAK_SLOT_INDEX = 2;
 const LEAK_SLOT_OFFSET = 0x10 + 8 * LEAK_SLOT_INDEX;
 
-const REVISION = "slopkit-core-17";
+const REVISION = "slopkit-core-18";
 const attemptKey = `${REVISION}:attempts`;
 
 const burstKey = `${REVISION}:burst`;
