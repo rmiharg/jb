@@ -143,15 +143,17 @@
       }
       setTimeout(drain, ok ? 120 : 1200);
     };
-    postFetch(body, function (ok) {
+    // XHR first: ntfy answers with CORS headers, so XHR reports a real status.
+    // A no-cors fetch resolves with an opaque response even when the request is
+    // dropped, which made the pipe discard chunks while appearing to succeed.
+    postXhr(body, function (ok) {
       if (ok) { finish(true); return; }
-      postXhr(body, function (ok2) {
+      postFetch(body, function (ok2) {
         if (ok2) { finish(true); return; }
         postImage(body, function () { finish(false); });
       });
     });
   }
-
   // ---- capture --------------------------------------------------------------
   function append(args) {
     var parts = [];

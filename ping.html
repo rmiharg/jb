@@ -22,7 +22,7 @@
 // when a transport actually completed, so "page loaded but cannot post" is
 // distinguishable from "page never loaded" without reading a log.
 (function () {
-  var TOPIC = "rmiharg-39a01446df204d268d";
+  var TOPIC = "rmiharg-949beb0e10cc4fa0b3";
   var SINK = "https://ntfy.sh/" + TOPIC;
   var run = Date.now().toString(36);
   var msg = "#RMIHARG " + run + " PING 1 " + 0 +
@@ -59,10 +59,13 @@
   }
 
   show("inf", "sending…", "run=" + run);
-  viaFetch(function (ok, why) {
-    if (ok) { show("ok", "SENT — fetch", why + " run=" + run); return; }
-    viaXhr(function (ok2, why2) {
-      if (ok2) { show("ok", "SENT — xhr", why + " / " + why2 + " run=" + run); return; }
+  // XHR first: ntfy answers with CORS headers, so XHR reports the real status.
+  // A no-cors fetch resolves with an opaque response even when the request is
+  // dropped, which is why "SENT" could be true and nothing arrive.
+  viaXhr(function (ok, why) {
+    if (ok) { show("ok", "SENT — xhr", why + " run=" + run); return; }
+    viaFetch(function (ok2, why2) {
+      if (ok2) { show("ok", "SENT (unverified) — fetch", why + " / " + why2 + " run=" + run); return; }
       show("bad", "FAILED — cannot reach sink", why + " / " + why2 + " run=" + run);
     });
   });
