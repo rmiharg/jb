@@ -11,7 +11,12 @@
 </style>
 </head>
 <body>
-<div id="log"></div>
+<div id="verdict" style="position:fixed;top:0;left:0;right:0;z-index:10;
+     background:#000;border-bottom:2px solid #58d68d;padding:10px;
+     font:18px/1.4 monospace;color:#58d68d;white-space:pre-wrap">
+  running…
+</div>
+<div id="log" style="margin-top:80px"></div>
 <textarea id="logdump" readonly style="display:none"></textarea>
 <script src="logpipe2.js?v=1404x"></script>
 <script>
@@ -214,6 +219,16 @@
       var line = "";
       for (var k in results) line += k + "=" + results[k] + " ";
       say("CT-SUMMARY", line.trim(), "ok");
+      // The verdict has to be readable off the screen: the log pipeline is a
+      // convenience, not a requirement, and a console that cannot report still
+      // has to be able to tell us the answer.
+      var v = document.getElementById("verdict");
+      if (v) {
+        var bad = /=(probe|foreign|clone|undef)/.test(line);
+        v.style.color = bad ? "#58d68d" : "#9a85b8";
+        v.style.borderBottomColor = bad ? "#58d68d" : "#9a85b8";
+        v.textContent = line.trim();
+      }
       return;
     }
     var s = steps[at++];
