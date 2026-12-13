@@ -1,7 +1,7 @@
 import { establishPrimitive } from "./core2.js";
 import { installWindowP } from "./mem2.js";
 import { int64 } from "./int642.js";
-import { offsetsFor } from "./offsets2.js?v=1404d";
+import { offsetsFor } from "./offsets2.js?v=1404e";
 
 console.log("[RMIHARG] chain_lapse.js top-level executing...");
 const outEl = document.getElementById("out");
@@ -404,7 +404,7 @@ function makeRpc(worker) {
         const rawBase = hiOk(pair.errBase) ? pair.errBase
             : (pthA && hiOk(pthA.base)) ? pthA.base : pair.errBase;
         const misalign = rawBase.low & 0x3fff;
-        const libkernelBase = misalign ? rawBase.sub32(misalign) : rawBase;
+        let libkernelBase = misalign ? rawBase.sub32(misalign) : rawBase;
         mark("BASE-LK-CAND", "d=0x" + pair.d.toString(16) + " err_slot="
             + pair.errSlot + " raw=" + rawBase + " pth_slot="
             + (pthA ? pthA.slot : "-") + " pth_raw="
@@ -417,7 +417,55 @@ function makeRpc(worker) {
             mark("BASE-LK-ROUND", "raw base " + rawBase + " was 0x"
                 + misalign.toString(16) + " off the 16 KB grid -- rounded down");
         }
+
+        // The slot values are real libkernel addresses, so the module base is a
+        // 16 KB boundary at or below the lowest one, and the ELF header sits
+        // exactly there. Walking down from the pointer therefore reads only
+        // inside the image and stops at its first byte -- this finds the base
+        // even when the stored k__error offset is far off, which it is on this
+        // build: the two anchors imply bases 0x8c040 apart, so neither RVA can
+        // be trusted.
         let lkFrom = pairAgrees ? "anchors agree" : "stale rva rounded";
+        const magicAt = function (b) {
+            try {
+                return p.read4(b) === 0x464c457f && p.read1(b.add32(4)) === 2;
+            } catch (e) { return false; }
+        };
+        let elfSteps = -1;
+        {
+            let lowPtr = hiOk(pair.errSlot) ? pair.errSlot : null;
+            if (pthA && hiOk(pthA.slot)
+                && (!lowPtr || (pthA.slot.low >>> 0) < (lowPtr.low >>> 0)))
+                lowPtr = pthA.slot;
+            if (lowPtr) {
+                let cand = lowPtr.sub32(lowPtr.low & 0x3fff);
+                for (let step = 0; step <= 256; ++step) {
+                    if (magicAt(cand)) { elfSteps = step; libkernelBase = cand; break; }
+                    cand = cand.sub32(0x4000);
+                    if (cand.hi === 0 || cand.hi >= 0x10000) break;
+                }
+                // A module base more than 4 MB below a function inside it is
+                // not libkernel -- that would be a neighbouring module, so do
+                // not accept it. libkernel's own base is a few tens of KB down.
+                if (elfSteps >= 0 && (elfSteps * 0x4000) > 0x400000) {
+                    mark("BASE-LK-ELF-FAR", "header is 0x"
+                        + (elfSteps * 0x4000).toString(16)
+                        + " below the pointer -- not libkernel, ignoring it");
+                    elfSteps = -1;
+                    libkernelBase = misalign ? rawBase.sub32(misalign) : rawBase;
+                }
+            }
+        }
+        if (elfSteps >= 0) lkFrom = "elf header";
+        mark("BASE-LK-ELF", elfSteps >= 0
+            ? "header " + elfSteps + " page(s) below the lowest pointer"
+            : "no header within 256 pages -- keeping the rounded base");
+        if (elfSteps >= 0) {
+            const eRva = ((pair.errSlot.low - libkernelBase.low) >>> 0);
+            const pRva = pthA ? ((pthA.slot.low - libkernelBase.low) >>> 0) : 0;
+            mark("BASE-LK-RVA", "__error=0x" + eRva.toString(16)
+                + " pthread_create=0x" + pRva.toString(16));
+        }
         mark("BASES", "webkit=" + webkitBase + " libkernel=" + libkernelBase
             + " (" + lkFrom + ")");
         mark("BASE-CHECK", "wk.hi=" + webkitBase.hi + " wk.lo=0x"
@@ -543,27 +591,38 @@ function makeRpc(worker) {
             }
             mark("STUB-TABLE", "seeded=" + seeded + "/"
                 + Object.keys(off.k_stubs).length + " rejected=" + seedBad);
-            // Every seed was measured from the real 14.04 libkernel, so a base
-            // that validates almost none of them is a wrong base, not a partial
-            // table. Stop here instead of sweeping memory at a bad address.
+            // A base that validates almost none of them means the stored stub
+            // RVAs belong to another libkernel build, not that the base is
+            // wrong: the ELF header already pinned the base. Scan for the stubs
+            // instead of stopping.
             if (seeded < 10) {
+                if (elfSteps < 0) {
+                    mark("STUB-TABLE-BAD", "only " + seeded + " of "
+                        + Object.keys(off.k_stubs).length + " seeds fit base "
+                        + hex64(libkernelBase) + " and no ELF header was found "
+                        + "-- refusing to sweep an unproven base");
+                    state("libkernel base unproven", "bad"); return;
+                }
                 mark("STUB-TABLE-BAD", "only " + seeded + " of "
-                    + Object.keys(off.k_stubs).length + " seeds valid at base "
-                    + hex64(libkernelBase) + " (" + lkFrom + ")");
-                state("libkernel base wrong", "bad"); return;
+                    + Object.keys(off.k_stubs).length + " seeds fit base "
+                    + hex64(libkernelBase) + " (" + lkFrom
+                    + ") -- scanning instead of trusting the table");
             }
         }
         {
             const need = new Set(wanted.filter(function (n) {
                 return !stubRva.has(n);
             }));
-            mark("STUB-SCAN-START", "need=" + need.size + " stubs, priority zone 0x22000-0x25000");
-            // Priority zone: dev reports real 14.04 stubs near +0x23xxx
-            // Scan that region first (768 iterations) before the full sweep
+            // When the seed table misses, widen the sweep: the real stubs are
+            // somewhere in the module, and 0x80000 stays well inside libkernel.
+            const scanHi = seeded < 10 ? 0x80000
+                : Math.min(off.k_scan_stage1 || 0x40000, 0x40000);
+            mark("STUB-SCAN-START", "need=" + need.size + " stubs, sweep 0-0x"
+                + scanHi.toString(16));
             const zones = [
-                [0x22000, 0x25000],                       // priority: reported 14.04 region
-                [0x0,     0x22000],                        // before priority
-                [0x25000, Math.min(off.k_scan_stage1, 0x40000)]  // after priority
+                [0x22000, Math.min(0x25000, scanHi)],
+                [0x0,     Math.min(0x22000, scanHi)],
+                [0x25000, scanHi]
             ];
             let totalReads = 0;
             for (let z = 0; z < zones.length && need.size; z++) {
