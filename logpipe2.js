@@ -41,6 +41,9 @@
   var TOPIC = "rmiharg-949beb0e10cc4fa0b3";
   try { if (q && q.get("topic")) TOPIC = q.get("topic"); } catch (e) {}
   var SINK = "https://ntfy.sh/" + TOPIC;
+  // When the page is served from the local host, POST the log back to the same
+  // origin: no CORS, no third party, and it lands in logs/ as it is written.
+  var LOCAL = location.protocol === "file:" ? null : "/log";
   var RUN = Date.now().toString(36) + "x" + Math.floor(Math.random() * 1e6).toString(36);
   var CHUNK = 2600;      // ntfy caps a message near 4 KB; stay well under
   var MAX_QUEUE = 240;   // ~600 KB of backlog, then the oldest chunks go
@@ -57,6 +60,21 @@
       var p = fetch(SINK, { method: "POST", mode: "no-cors", body: body });
       if (p && p.then) p.then(function () { done(true); }, function () { done(false); });
       else done(false);
+    } catch (e) { done(false); }
+  }
+
+  function postLocal(body, done) {
+    // Same-origin sink. A 204 from the local server is proof the bytes reached
+    // disk, which no cross-origin transport can give us.
+    if (!LOCAL) { done(false); return; }
+    try {
+      var x = new XMLHttpRequest();
+      x.open("POST", LOCAL, true);
+      x.setRequestHeader("Content-Type", "text/plain");
+      x.onload = function () { done(x.status >= 200 && x.status < 300); };
+      x.onerror = function () { done(false); };
+      x.ontimeout = function () { done(false); };
+      x.send(body);
     } catch (e) { done(false); }
   }
 
@@ -143,14 +161,16 @@
       }
       setTimeout(drain, ok ? 120 : 1200);
     };
-    // XHR first: ntfy answers with CORS headers, so XHR reports a real status.
-    // A no-cors fetch resolves with an opaque response even when the request is
-    // dropped, which made the pipe discard chunks while appearing to succeed.
-    postXhr(body, function (ok) {
-      if (ok) { finish(true); return; }
-      postFetch(body, function (ok2) {
-        if (ok2) { finish(true); return; }
-        postImage(body, function () { finish(false); });
+    // Local same-origin sink first (proof of delivery), then XHR to ntfy (real
+    // status because ntfy sends CORS headers), then opaque fetch, then image.
+    postLocal(body, function (okL) {
+      if (okL) { finish(true); return; }
+      postXhr(body, function (ok) {
+        if (ok) { finish(true); return; }
+        postFetch(body, function (ok2) {
+          if (ok2) { finish(true); return; }
+          postImage(body, function () { finish(false); });
+        });
       });
     });
   }
