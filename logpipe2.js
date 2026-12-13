@@ -46,6 +46,10 @@
   var MAX_QUEUE = 240;   // ~600 KB of backlog, then the oldest chunks go
   var pipeOn = true;
   try { if (q && q.get("sink") === "off") pipeOn = false; } catch (e) {}
+  // A local harness run (file://) must never reach the production sink. This is
+  // a guard, not a courtesy: two desktop test runs leaked into the console log
+  // because a file:// page cannot be given a ?sink=off query by the tooling.
+  try { if (location.protocol === "file:") pipeOn = false; } catch (e) {}
 
   function postFetch(body, done) {
     try {
