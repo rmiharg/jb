@@ -56,6 +56,50 @@ main,footer,#livelog{display:none!important}
   var allLines = [];
   var fired = false;
 
+  // A renderer killed for memory never fires pagehide, so both the textarea
+  // and the final beacon are lost. Mirror the log into localStorage after
+  // every line -- that write is committed by the browser process, not by the
+  // dying renderer -- and on the next visit send the run that died before the
+  // new one starts writing over it.
+  var JKEY = "rmiharg.lastrun", PKEY = "rmiharg.prevrun";
+
+  function sendRecovered(text){
+    if(!text) return;
+    try {
+      dump.value = "=== PREVIOUS RUN (recovered after a crash) ===\n" + text
+        + "\n=== END PREVIOUS RUN ===\n\n";
+      dump.scrollTop = dump.scrollHeight;
+    }catch(e){}
+    var payload = JSON.stringify({
+      content: "**PREVIOUS RUN (recovered after crash)**\n```\n"
+        + text.slice(text.length > 1800 ? text.length - 1800 : 0) + "\n```"
+    });
+    try { navigator.sendBeacon(HOOK, new Blob([payload],{type:"application/json"})); }catch(e){}
+    try {
+      var xhr = new XMLHttpRequest();
+      xhr.open("POST", HOOK, true);
+      xhr.setRequestHeader("Content-Type", "application/json");
+      xhr.onload = function(){
+        if(xhr.status >= 200 && xhr.status < 300){
+          try { localStorage.removeItem(PKEY); }catch(e){}
+        }
+      };
+      xhr.send(payload);
+    }catch(e){}
+  }
+
+  (function recoverPrevious(){
+    var prev = null;
+    try { prev = localStorage.getItem(PKEY); }catch(e){}
+    if(!prev){
+      try { prev = localStorage.getItem(JKEY); }catch(e){}
+      if(prev){
+        try { localStorage.setItem(PKEY, prev); localStorage.removeItem(JKEY); }catch(e){}
+      }
+    }
+    if(prev) sendRecovered(prev);
+  })();
+
   function sendFinal(){
     if(fired || !allLines.length) return;
     fired = true;
@@ -99,6 +143,7 @@ main,footer,#livelog{display:none!important}
     allLines.push(line);
     dump.value += line + "\n";
     dump.scrollTop = dump.scrollHeight;
+    try { localStorage.setItem(JKEY, allLines.slice(-150).join("\n")); }catch(e){}
   }
   console.log = function(){append("", arguments); _log.apply(console, arguments);};
   console.warn = function(){append("warn", arguments); _warn.apply(console, arguments);};
@@ -119,7 +164,7 @@ main,footer,#livelog{display:none!important}
 (function(){
   console.log("[RMIHARG] logger loaded, attempting dynamic import...");
   try {
-    import("./chain2.js?v=1404e").then(function(mod){
+    import("./chain2.js?v=1404f").then(function(mod){
       console.log("[RMIHARG] module loaded OK, exports: " + Object.keys(mod));
     })["catch"](function(e){
       console.error("[RMIHARG] IMPORT FAILED: " + e.name + ": " + e.message);
@@ -130,7 +175,7 @@ main,footer,#livelog{display:none!important}
     console.error("[RMIHARG] dynamic import() not supported: " + e2.message);
     var s = document.createElement("script");
     s.type = "module";
-    s.textContent = 'import "./chain2.js?v=1404e";';
+    s.textContent = 'import "./chain2.js?v=1404f";';
     document.body.appendChild(s);
   }
 })();
